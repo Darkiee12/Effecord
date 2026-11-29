@@ -10,6 +10,7 @@ export const StagePrivacyLevel = Schema.Enum({
   Public: 1,
   GuildOnly: 2,
 });
+
 export type StagePrivacyLevel = typeof StagePrivacyLevel.Type;
 
 // https://docs.discord.com/developers/resources/stage-instance#stage-instance-object
@@ -30,4 +31,5 @@ export const StageInstance = Schema.Struct({
     guildScheduledEventId: "guild_scheduled_event_id",
   }),
 );
+
 export type StageInstance = typeof StageInstance.Type;

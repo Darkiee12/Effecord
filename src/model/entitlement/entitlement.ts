@@ -15,6 +15,7 @@ export const EntitlementType = Schema.Enum({
   PremiumPurchase: 7,
   ApplicationSubscription: 8,
 });
+
 export type EntitlementType = typeof EntitlementType.Type;
 
 // https://docs.discord.com/developers/resources/entitlement#entitlement-object
@@ -42,4 +43,5 @@ export const Entitlement = Schema.Struct({
     guildId: "guild_id",
   }),
 );
+
 export type Entitlement = typeof Entitlement.Type;

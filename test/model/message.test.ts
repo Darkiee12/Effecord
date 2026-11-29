@@ -158,6 +158,7 @@ describe("attachments", () => {
       waveform: "aGVsbG8=",
       flags: (1 << 3) | (1 << 5),
     } as const;
+
     const attachment = Schema.decodeSync(Attachment)(wire);
     expect(attachment.filename).toBe("voice-message.ogg");
     expect(attachment.height).toBeNull();
@@ -176,6 +177,7 @@ describe("attachments", () => {
       url: "https://cdn.discordapp.com/spot.png",
       proxy_url: "https://media.discordapp.net/spot.png",
     } as const;
+
     expect(Schema.encodeSync(Attachment)(Schema.decodeSync(Attachment)(wire))).toEqual(wire);
     expect(() => Schema.decodeUnknownSync(Attachment)({ ...wire, size: "42" })).toThrow();
     expect(() => Schema.decodeUnknownSync(Attachment)({ ...wire, id: undefined })).toThrow();
@@ -204,6 +206,7 @@ describe("embeds", () => {
       ],
       flags: 1 << 4,
     } as const;
+
     const embed = Schema.decodeSync(Embed)(wire);
     expect(embed.type).toBe("rich");
     expect(DateTime.toEpochMillis(embed.timestamp!)).toBe(1704164645000);
@@ -250,6 +253,7 @@ describe("polls", () => {
         answer_counts: [{ id: 1, count: 3, me_voted: true }],
       },
     } as const;
+
     const poll = Schema.decodeSync(Poll)(wire);
     expect(poll.answers[1]?.pollMedia.text).toBe("Butterfly");
     expect(poll.results?.answerCounts[0]?.count).toBe(3);
@@ -264,6 +268,7 @@ describe("polls", () => {
       allow_multiselect: true,
       layout_type: 1,
     } as const;
+
     expect(Schema.encodeSync(Poll)(Schema.decodeSync(Poll)(wire))).toEqual(wire);
     expect(() => Schema.decodeUnknownSync(Poll)({ ...wire, layout_type: 2 })).toThrow();
   });
@@ -277,6 +282,7 @@ describe("references and snapshots", () => {
       guild_id: "3",
       fail_if_not_exists: false,
     } as const;
+
     const reference = Schema.decodeSync(MessageReference)(wire);
     expect(reference.messageId?.toString()).toBe("1");
     expect(Schema.encodeSync(MessageReference)(reference)).toEqual(wire);
@@ -304,6 +310,7 @@ describe("references and snapshots", () => {
       mentions: [],
       mention_roles: [],
     } as const;
+
     const wire = { message: { ...inner, message_snapshots: [{ message: inner }] } } as const;
     const snapshot = Schema.decodeSync(MessageSnapshot)(wire);
     expect(snapshot.message.messageSnapshots?.[0]?.message.content).toBe("original");
@@ -330,6 +337,7 @@ describe("message object", () => {
       message_reference: { message_id: "1", channel_id: "2" },
       referenced_message: { ...minimalMessageWire, id: "1" },
     } as const;
+
     const reply = Schema.decodeSync(Message)(replyWire);
     expect(reply.referencedMessage?.content).toBe("Supa Hot");
     expect(Schema.encodeSync(Message)(reply)).toEqual(replyWire);
@@ -357,6 +365,7 @@ describe("message object", () => {
         is_renewal: true,
       },
     } as const;
+
     const message = Schema.decodeSync(Message)(wire);
     expect(message.flags?.has("IsComponentsV2")).toBe(true);
     expect(message.nonce).toBe("abc123");

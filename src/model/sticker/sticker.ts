@@ -11,6 +11,7 @@ export const StickerType = Schema.Enum({
   Standard: 1,
   Guild: 2,
 });
+
 export type StickerType = typeof StickerType.Type;
 
 export const StickerFormatType = Schema.Enum({
@@ -19,6 +20,7 @@ export const StickerFormatType = Schema.Enum({
   Lottie: 3,
   GIF: 4,
 });
+
 export type StickerFormatType = typeof StickerFormatType.Type;
 
 const stickerKeys = {
@@ -43,6 +45,7 @@ export const Sticker = Schema.Struct({
   user: Schema.optionalKey(User),
   sortValue: Schema.optionalKey(Schema.Int),
 }).pipe(Schema.encodeKeys(stickerKeys));
+
 export type Sticker = typeof Sticker.Type;
 
 // Minimal sticker object sent inside messages (`sticker_items`).
@@ -55,6 +58,7 @@ export const StickerItem = Schema.Struct({
     formatType: "format_type",
   }),
 );
+
 export type StickerItem = typeof StickerItem.Type;
 
 export const StickerPack = Schema.Struct({
@@ -72,4 +76,5 @@ export const StickerPack = Schema.Struct({
     bannerAssetId: "banner_asset_id",
   }),
 );
+
 export type StickerPack = typeof StickerPack.Type;

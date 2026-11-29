@@ -1,1 +1,1 @@
-export * from "./sticker/index";
+export * from "@/model/sticker/index";

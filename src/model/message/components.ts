@@ -30,6 +30,7 @@ export const ComponentType = Schema.Enum({
   CheckboxGroup: 22,
   Checkbox: 23,
 });
+
 export type ComponentType = typeof ComponentType.Type;
 
 // https://docs.discord.com/developers/components/reference#button-button-styles
@@ -41,6 +42,7 @@ export const ButtonStyle = Schema.Enum({
   Link: 5,
   Premium: 6,
 });
+
 export type ButtonStyle = typeof ButtonStyle.Type;
 
 // https://docs.discord.com/developers/components/reference#text-input-text-input-styles
@@ -48,6 +50,7 @@ export const TextInputStyle = Schema.Enum({
   Short: 1,
   Paragraph: 2,
 });
+
 export type TextInputStyle = typeof TextInputStyle.Type;
 
 // https://docs.discord.com/developers/components/reference#separator-structure
@@ -55,6 +58,7 @@ export const SeparatorSpacing = Schema.Enum({
   Small: 1,
   Large: 2,
 });
+
 export type SeparatorSpacing = typeof SeparatorSpacing.Type;
 
 // Partial emoji as it appears on components: every field optional.
@@ -63,6 +67,7 @@ export const PartialComponentEmoji = Schema.Struct({
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   animated: Schema.optionalKey(Schema.Boolean),
 });
+
 export type PartialComponentEmoji = typeof PartialComponentEmoji.Type;
 
 // https://docs.discord.com/developers/components/reference#user-select-select-default-value-structure
@@ -71,6 +76,7 @@ export const SelectDefaultValue = Schema.Struct({
   id: Snowflake.fromString,
   type: Schema.Literals(["user", "role", "channel"]),
 });
+
 export type SelectDefaultValue = typeof SelectDefaultValue.Type;
 
 // https://docs.discord.com/developers/components/reference#string-select-select-option-structure
@@ -81,6 +87,7 @@ export const SelectOption = Schema.Struct({
   emoji: Schema.optionalKey(PartialComponentEmoji),
   default: Schema.optionalKey(Schema.Boolean),
 });
+
 export type SelectOption = typeof SelectOption.Type;
 
 const selectKeys = {
@@ -119,6 +126,7 @@ export const InteractiveButtonComponent = Schema.Struct({
     customId: "custom_id",
   }),
 );
+
 export type InteractiveButtonComponent = typeof InteractiveButtonComponent.Type;
 
 export const LinkButtonComponent = Schema.Struct({
@@ -128,6 +136,7 @@ export const LinkButtonComponent = Schema.Struct({
   url: Schema.String,
   id: Schema.optionalKey(Schema.Int),
 });
+
 export type LinkButtonComponent = typeof LinkButtonComponent.Type;
 
 export const PremiumButtonComponent = Schema.Struct({
@@ -141,6 +150,7 @@ export const PremiumButtonComponent = Schema.Struct({
     skuId: "sku_id",
   }),
 );
+
 export type PremiumButtonComponent = typeof PremiumButtonComponent.Type;
 
 export const ButtonComponent = Schema.Union([
@@ -148,6 +158,7 @@ export const ButtonComponent = Schema.Union([
   LinkButtonComponent,
   PremiumButtonComponent,
 ]);
+
 export type ButtonComponent = typeof ButtonComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#string-select-structure
@@ -162,6 +173,7 @@ export const StringSelectComponent = Schema.Struct({
   required: Schema.optionalKey(Schema.Boolean),
   disabled: Schema.optionalKey(Schema.Boolean),
 }).pipe(Schema.encodeKeys(selectKeys));
+
 export type StringSelectComponent = typeof StringSelectComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#user-select-structure
@@ -171,6 +183,7 @@ export const UserSelectComponent = Schema.Struct({
   customId: Schema.String,
   ...entitySelectFields,
 }).pipe(Schema.encodeKeys(selectKeys));
+
 export type UserSelectComponent = typeof UserSelectComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#role-select-structure
@@ -180,6 +193,7 @@ export const RoleSelectComponent = Schema.Struct({
   customId: Schema.String,
   ...entitySelectFields,
 }).pipe(Schema.encodeKeys(selectKeys));
+
 export type RoleSelectComponent = typeof RoleSelectComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#mentionable-select-structure
@@ -189,6 +203,7 @@ export const MentionableSelectComponent = Schema.Struct({
   customId: Schema.String,
   ...entitySelectFields,
 }).pipe(Schema.encodeKeys(selectKeys));
+
 export type MentionableSelectComponent = typeof MentionableSelectComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#channel-select-structure
@@ -206,6 +221,7 @@ export const ChannelSelectComponent = Schema.Struct({
     channelTypes: "channel_types",
   }),
 );
+
 export type ChannelSelectComponent = typeof ChannelSelectComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#text-input-structure
@@ -226,6 +242,7 @@ export const TextInputComponent = Schema.Struct({
     maxLength: "max_length",
   }),
 );
+
 export type TextInputComponent = typeof TextInputComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#file-upload-structure
@@ -245,6 +262,7 @@ export const FileUploadComponent = Schema.Struct({
     fileTypes: "file_types",
   }),
 );
+
 export type FileUploadComponent = typeof FileUploadComponent.Type;
 
 const choiceOptionFields = {
@@ -256,6 +274,7 @@ const choiceOptionFields = {
 
 // https://docs.discord.com/developers/components/reference#radio-group-option-structure
 export const RadioGroupOption = Schema.Struct(choiceOptionFields);
+
 export type RadioGroupOption = typeof RadioGroupOption.Type;
 
 // https://docs.discord.com/developers/components/reference#radio-group-structure
@@ -270,10 +289,12 @@ export const RadioGroupComponent = Schema.Struct({
     customId: "custom_id",
   }),
 );
+
 export type RadioGroupComponent = typeof RadioGroupComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#checkbox-group-option-structure
 export const CheckboxGroupOption = Schema.Struct(choiceOptionFields);
+
 export type CheckboxGroupOption = typeof CheckboxGroupOption.Type;
 
 // https://docs.discord.com/developers/components/reference#checkbox-group-structure
@@ -292,6 +313,7 @@ export const CheckboxGroupComponent = Schema.Struct({
     maxValues: "max_values",
   }),
 );
+
 export type CheckboxGroupComponent = typeof CheckboxGroupComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#checkbox-structure
@@ -305,6 +327,7 @@ export const CheckboxComponent = Schema.Struct({
     customId: "custom_id",
   }),
 );
+
 export type CheckboxComponent = typeof CheckboxComponent.Type;
 
 // Label wraps exactly one modal child component.
@@ -321,6 +344,7 @@ export const LabelChildComponent = Schema.Union([
   CheckboxGroupComponent,
   CheckboxComponent,
 ]);
+
 export type LabelChildComponent = typeof LabelChildComponent.Type;
 
 export const LabelComponent = Schema.Struct({
@@ -330,6 +354,7 @@ export const LabelComponent = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   component: LabelChildComponent,
 });
+
 export type LabelComponent = typeof LabelComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#unfurled-media-item-structure
@@ -340,9 +365,11 @@ export type UnfurledMediaFlag = HashMap.HashMap.Key<typeof UnfurledMediaFlag>;
 const unfurledMedia = BitSet.make("UnfurledMediaBitSet", UnfurledMediaFlag);
 
 export const UnfurledMediaBitSet = unfurledMedia.BitSet;
+
 export type UnfurledMediaBitSet = InstanceType<typeof UnfurledMediaBitSet>;
 
 export const UnfurledMediaFlags = unfurledMedia.fromNumber;
+
 export type UnfurledMediaFlags = typeof UnfurledMediaFlags.Type;
 
 // https://docs.discord.com/developers/components/reference#unfurled-media-item-content-scan-metadata-flags
@@ -357,14 +384,17 @@ export type ContentScanMetadataFlag = HashMap.HashMap.Key<typeof ContentScanMeta
 const contentScanMetadata = BitSet.make("ContentScanMetadataBitSet", ContentScanMetadataFlag);
 
 export const ContentScanMetadataBitSet = contentScanMetadata.BitSet;
+
 export type ContentScanMetadataBitSet = InstanceType<typeof ContentScanMetadataBitSet>;
 
 export const ContentScanMetadataFlags = contentScanMetadata.fromNumber;
+
 export type ContentScanMetadataFlags = typeof ContentScanMetadataFlags.Type;
 
 export const ContentScanMetadata = Schema.Struct({
   flags: ContentScanMetadataFlags,
 });
+
 export type ContentScanMetadata = typeof ContentScanMetadata.Type;
 
 export const UnfurledMediaItem = Schema.Struct({
@@ -387,8 +417,10 @@ export const UnfurledMediaItem = Schema.Struct({
     attachmentId: "attachment_id",
   }),
 );
+
 export type UnfurledMediaItem = typeof UnfurledMediaItem.Type;
 
 // Modal-only components: Label plus everything it can wrap.
 export const ModalComponent = Schema.Union([LabelComponent, LabelChildComponent]);
+
 export type ModalComponent = typeof ModalComponent.Type;

@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { ChannelId } from "@/model/channel";
 import { EmojiId } from "@/model/emoji";
+
 export const WelcomeScreenChannel = Schema.Struct({
   channelId: ChannelId,
   description: Schema.String,
@@ -13,6 +14,7 @@ export const WelcomeScreenChannel = Schema.Struct({
     emojiName: "emoji_name",
   }),
 );
+
 export type WelcomeScreenChannel = typeof WelcomeScreenChannel.Type;
 
 export const WelcomeScreen = Schema.Struct({
@@ -23,4 +25,5 @@ export const WelcomeScreen = Schema.Struct({
     welcomeChannels: "welcome_channels",
   }),
 );
+
 export type WelcomeScreen = typeof WelcomeScreen.Type;

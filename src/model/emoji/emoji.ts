@@ -37,6 +37,7 @@ export const Emoji = Schema.Union([
   Schema.Struct({ ...customEmojiFields, ...emojiExtras }).pipe(Schema.encodeKeys(emojiKeys)),
   Schema.Struct({ ...unicodeEmojiFields, ...emojiExtras }).pipe(Schema.encodeKeys(emojiKeys)),
 ]);
+
 export type Emoji = typeof Emoji.Type;
 
 // Partial emoji object sent inside reactions and gateway events.
@@ -48,4 +49,5 @@ export const EmojiPartial = Schema.Union([
   }),
   Schema.Struct(unicodeEmojiFields),
 ]);
+
 export type EmojiPartial = typeof EmojiPartial.Type;

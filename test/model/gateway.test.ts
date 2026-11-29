@@ -1,0 +1,436 @@
+import { expect, expectTypeOf, test } from "bun:test";
+import { Effect, Predicate, Schema } from "effect";
+
+import { ChannelId } from "@/model/channel";
+import {
+  classifyCloseCode,
+  decodeGatewayEvent,
+  GatewayDecodeError,
+  type GatewayEvent,
+  GatewayFrameJson,
+  GatewayIntents,
+  GatewayOpcode,
+  GatewayOutboundJson,
+  makeGatewayIntents,
+  privilegedGatewayIntents,
+  UnknownEvent,
+} from "@/model/gateway";
+import { GuildId } from "@/model/guild";
+import { MessageId } from "@/model/message";
+import { UserId } from "@/model/user";
+
+const user = { id: "1", username: "bot", discriminator: "0", global_name: null, avatar: null };
+const channel = { id: "2", guild_id: "3", type: 0, name: "general" };
+
+const role = {
+  id: "4",
+  name: "member",
+  color: 0,
+  colors: { primary_color: 0, secondary_color: null, tertiary_color: null },
+  hoist: false,
+  position: 0,
+  permissions: "2048",
+  managed: false,
+  mentionable: false,
+  flags: 0,
+};
+
+const joinedAt = "2026-01-01T00:00:00.000Z";
+
+const member = {
+  user,
+  roles: ["4"],
+  joined_at: joinedAt,
+  deaf: false,
+  mute: false,
+  flags: 0,
+};
+
+const message = {
+  id: "5",
+  channel_id: "2",
+  guild_id: "3",
+  author: user,
+  content: "Hello",
+  timestamp: joinedAt,
+  edited_timestamp: null,
+  tts: false,
+  mention_everyone: false,
+  mentions: [],
+  mention_roles: [],
+  attachments: [],
+  embeds: [],
+  pinned: false,
+  type: 0,
+  member: { roles: ["4"], nick: null },
+};
+
+const voiceState = {
+  guild_id: "3",
+  user_id: "1",
+  channel_id: null,
+  session_id: "voice-session",
+  deaf: false,
+  mute: false,
+  self_deaf: false,
+  self_mute: false,
+  self_video: false,
+  suppress: false,
+};
+
+const presence = {
+  user: { id: "1" },
+  guild_id: "3",
+  activities: [],
+  status: "online",
+  client_status: { desktop: "online" },
+};
+
+const ready = {
+  v: 10,
+  user,
+  guilds: [{ id: "3", unavailable: true }],
+  session_id: "bot-session",
+  resume_gateway_url: "wss://gateway.discord.gg",
+  shard: [1, 2],
+  application: { id: "6", flags: 0 },
+};
+
+const availableGuild = {
+  id: "3",
+  name: "Gateway Test Guild",
+  icon: null,
+  splash: null,
+  owner_id: "1",
+  afk_channel_id: null,
+  afk_timeout: 300,
+  verification_level: 0,
+  default_message_notifications: 0,
+  explicit_content_filter: 0,
+  roles: [role],
+  emojis: [],
+  features: [],
+  mfa_level: 0,
+  application_id: null,
+  system_channel_id: null,
+  system_channel_flags: 0,
+  rules_channel_id: null,
+  vanity_url_code: null,
+  description: null,
+  banner: null,
+  premium_tier: 0,
+  preferred_locale: "en-US",
+  public_updates_channel_id: null,
+  nsfw_level: 0,
+  premium_progress_bar_enabled: false,
+  safety_alerts_channel_id: null,
+  joined_at: joinedAt,
+  large: false,
+  member_count: 1,
+  voice_states: [voiceState],
+  members: [member],
+  channels: [channel],
+  threads: [],
+  presences: [{ user: { id: "1" }, status: "online" }],
+};
+
+test("Gateway intents use Discord's numeric bit positions and preserve unrecognized bits", () => {
+  const flagPositions = [
+    ["Guilds", 0],
+    ["GuildMembers", 1],
+    ["GuildModeration", 2],
+    ["GuildExpressions", 3],
+    ["GuildIntegrations", 4],
+    ["GuildWebhooks", 5],
+    ["GuildInvites", 6],
+    ["GuildVoiceStates", 7],
+    ["GuildPresences", 8],
+    ["GuildMessages", 9],
+    ["GuildMessageReactions", 10],
+    ["GuildMessageTyping", 11],
+    ["DirectMessages", 12],
+    ["DirectMessageReactions", 13],
+    ["DirectMessageTyping", 14],
+    ["MessageContent", 15],
+    ["GuildScheduledEvents", 16],
+    ["AutoModerationConfiguration", 20],
+    ["AutoModerationExecution", 21],
+    ["GuildMessagePolls", 24],
+    ["DirectMessagePolls", 25],
+  ] as const;
+
+  const flags = flagPositions.map(([flag]) => flag);
+  const mask = flagPositions.reduce((bits, [, bit]) => bits | (1 << bit), 0);
+  const all = makeGatewayIntents(...flags);
+  expect(all.all(privilegedGatewayIntents)).toBe(true);
+  expect(all.toArray().toSorted()).toEqual(flags.toSorted());
+  const encode = Schema.encodeSync(GatewayIntents);
+  const decode = Schema.decodeSync(GatewayIntents);
+  expect(encode(all)).toBe(mask);
+
+  for (const [flag, bit] of flagPositions) expect(encode(makeGatewayIntents(flag))).toBe(1 << bit);
+  expect(encode(decode(mask | (1 << 26)))).toBe(mask | (1 << 26));
+  expect(() => decode(-1)).toThrow(Schema.SchemaError);
+});
+
+test("classifies Gateway close codes for resume, a fresh session, or terminal failure", () => {
+  for (const code of [1000, 1001, 1006, 4000, 4001, 4002, 4003, 4005, 4008, 4099]) {
+    expect(classifyCloseCode(code)._tag).toBe("Resume");
+  }
+
+  for (const code of [4007, 4009]) expect(classifyCloseCode(code)._tag).toBe("Reidentify");
+
+  for (const code of [4004, 4010, 4011, 4012, 4013, 4014]) {
+    const action = classifyCloseCode(code);
+    expect(Predicate.isTagged(action, "Fatal")).toBe(true);
+
+    if (Predicate.isTagged(action, "Fatal")) {
+      expect(action.code).toBe(code);
+      expect(action.reason.length).toBeGreaterThan(0);
+    }
+  }
+});
+
+test("encodes each outbound Gateway opcode with wire keys and rejects invalid commands", () => {
+  const guildId = Schema.decodeSync(GuildId)("3");
+  const userId = Schema.decodeSync(UserId)("1");
+  const properties = { os: "linux", browser: "effecord", device: "effecord" };
+
+  const base = {
+    token: "test-token",
+    properties,
+    intents: makeGatewayIntents("Guilds", "MessageContent"),
+  };
+
+  const status = { since: null, status: "online", activities: [], afk: false } as const;
+  const encode = Schema.encodeSync(GatewayOutboundJson);
+
+  const commands = [
+    [
+      { op: GatewayOpcode.Identify, d: { ...base, shard: [1, 2], largeThreshold: 75 } },
+      {
+        op: 2,
+        d: { token: base.token, properties, intents: 32_769, shard: [1, 2], large_threshold: 75 },
+      },
+    ],
+    [
+      { op: GatewayOpcode.Heartbeat, d: null },
+      { op: 1, d: null },
+    ],
+    [
+      { op: GatewayOpcode.Heartbeat, d: 0 },
+      { op: 1, d: 0 },
+    ],
+    [
+      { op: GatewayOpcode.Resume, d: { token: base.token, sessionId: "session", sequence: 7 } },
+      { op: 6, d: { token: base.token, session_id: "session", seq: 7 } },
+    ],
+    [
+      { op: GatewayOpcode.UpdatePresence, d: status },
+      { op: 3, d: status },
+    ],
+    [
+      {
+        op: GatewayOpcode.UpdateVoiceState,
+        d: { guildId, channelId: null, selfMute: false, selfDeaf: true },
+      },
+      { op: 4, d: { guild_id: "3", channel_id: null, self_mute: false, self_deaf: true } },
+    ],
+    [
+      { op: GatewayOpcode.RequestGuildMembers, d: { guildId, userIds: [userId], nonce: "chunk" } },
+      { op: 8, d: { guild_id: "3", user_ids: ["1"], nonce: "chunk" } },
+    ],
+    [
+      { op: GatewayOpcode.RequestGuildMembers, d: { guildId, query: "", limit: 0 } },
+      { op: 8, d: { guild_id: "3", query: "", limit: 0 } },
+    ],
+    [
+      { op: GatewayOpcode.RequestSoundboardSounds, d: { guildIds: [guildId] } },
+      { op: 31, d: { guild_ids: ["3"] } },
+    ],
+    [
+      { op: GatewayOpcode.RequestChannelInfo, d: { guildId, fields: ["status"] } },
+      { op: 43, d: { guild_id: "3", fields: ["status"] } },
+    ],
+  ] as const;
+
+  for (const [command, wire] of commands) expect(JSON.parse(encode(command))).toEqual(wire);
+
+  const encodeUnknown = Schema.encodeUnknownSync(GatewayOutboundJson);
+
+  expect(() => encode({ op: GatewayOpcode.Identify, d: { ...base, shard: [2, 2] } })).toThrow(
+    Schema.SchemaError,
+  );
+  expect(() =>
+    encodeUnknown({ op: GatewayOpcode.RequestGuildMembers, d: { guildId, query: "" } }),
+  ).toThrow(Schema.SchemaError);
+  expect(() =>
+    encodeUnknown({
+      op: GatewayOpcode.RequestGuildMembers,
+      d: { guildId, query: "", limit: 5, userIds: [userId] },
+    }),
+  ).toThrow(Schema.SchemaError);
+  expect(() =>
+    encode({
+      op: GatewayOpcode.RequestGuildMembers,
+      d: { guildId, userIds: [userId], nonce: "🧪".repeat(9) },
+    }),
+  ).toThrow(Schema.SchemaError);
+});
+
+test("decodes each inbound Gateway opcode and rejects malformed envelopes", () => {
+  const decode = Schema.decodeSync(GatewayFrameJson);
+  expect(decode('{"op":10,"d":{"heartbeat_interval":41250}}')).toEqual({
+    op: GatewayOpcode.Hello,
+    d: { heartbeatInterval: 41_250 },
+  });
+  expect(decode('{"op":1,"d":null}')).toEqual({ op: GatewayOpcode.Heartbeat });
+  expect(decode('{"op":11}')).toEqual({ op: GatewayOpcode.HeartbeatAck });
+  expect(decode('{"op":7,"d":null}')).toEqual({ op: GatewayOpcode.Reconnect });
+  expect(decode('{"op":9,"d":true}')).toEqual({ op: GatewayOpcode.InvalidSession, d: true });
+  expect(decode('{"op":9,"d":false}')).toEqual({ op: GatewayOpcode.InvalidSession, d: false });
+  const dispatch = { op: GatewayOpcode.Dispatch, s: 0, t: "READY", d: ready };
+  expect(decode(JSON.stringify(dispatch))).toEqual(dispatch);
+
+  for (const malformed of [
+    "invalid JSON",
+    '{"op":5}',
+    '{"op":0,"d":{},"s":null,"t":"READY"}',
+    '{"op":0,"d":{},"s":0,"t":""}',
+    '{"op":10,"d":{"heartbeat_interval":0}}',
+    '{"op":9,"d":"true"}',
+  ])
+    expect(() => decode(malformed)).toThrow(Schema.SchemaError);
+});
+
+test("decodes known Gateway entity dispatches", async () => {
+  const thread = { ...channel, id: "7", parent_id: channel.id, type: 11 };
+  const roleEvent = { guild_id: "3", role };
+  const memberEvent = { guild_id: "3", ...member };
+  const messageDelete = { id: "5", channel_id: "2", guild_id: "3" };
+
+  const eventFixtures: ReadonlyArray<readonly [string, Schema.Json, GatewayEvent["_tag"]]> = [
+    ["READY", ready, "Ready"],
+    ["RESUMED", {}, "Resumed"],
+    ["GUILD_CREATE", availableGuild, "GuildCreate"],
+    ["GUILD_CREATE", { id: "3", unavailable: true }, "GuildCreate"],
+    ["GUILD_UPDATE", { id: "3", description: null }, "GuildUpdate"],
+    ["GUILD_DELETE", { id: "3", unavailable: true }, "GuildDelete"],
+    ["GUILD_DELETE", { id: "3" }, "GuildDelete"],
+    ["CHANNEL_CREATE", channel, "ChannelCreate"],
+    ["CHANNEL_UPDATE", channel, "ChannelUpdate"],
+    ["CHANNEL_DELETE", channel, "ChannelDelete"],
+    ["THREAD_CREATE", thread, "ThreadCreate"],
+    ["THREAD_UPDATE", thread, "ThreadUpdate"],
+    ["THREAD_DELETE", thread, "ThreadDelete"],
+    ["GUILD_ROLE_CREATE", roleEvent, "GuildRoleCreate"],
+    ["GUILD_ROLE_UPDATE", roleEvent, "GuildRoleUpdate"],
+    ["GUILD_ROLE_DELETE", { guild_id: "3", role_id: "4" }, "GuildRoleDelete"],
+    ["GUILD_MEMBER_ADD", memberEvent, "GuildMemberAdd"],
+    ["GUILD_MEMBER_UPDATE", { guild_id: "3", user, roles: [], nick: null }, "GuildMemberUpdate"],
+    ["GUILD_MEMBER_REMOVE", { guild_id: "3", user }, "GuildMemberRemove"],
+    ["MESSAGE_CREATE", message, "MessageCreate"],
+    ["MESSAGE_UPDATE", { id: "5", channel_id: "2", edited_timestamp: null }, "MessageUpdate"],
+    ["MESSAGE_DELETE", messageDelete, "MessageDelete"],
+    ["MESSAGE_DELETE_BULK", { ids: ["5", "8"], channel_id: "2" }, "MessageDeleteBulk"],
+    ["VOICE_STATE_UPDATE", voiceState, "VoiceStateUpdate"],
+    ["PRESENCE_UPDATE", presence, "PresenceUpdate"],
+    ["INTERACTION_CREATE", { id: "9", type: 2 }, "InteractionCreate"],
+  ];
+
+  for (const [name, wire, expected] of eventFixtures) {
+    expect((await Effect.runPromise(decodeGatewayEvent(name, wire)))._tag).toBe(expected);
+  }
+});
+
+test("maps known fields into domain values and distinguishes absent and null patch fields", async () => {
+  const readyEvent = await Effect.runPromise(decodeGatewayEvent("READY", ready));
+  expect(readyEvent.data).toMatchObject({
+    sessionId: "bot-session",
+    resumeGatewayUrl: new URL("wss://gateway.discord.gg"),
+    guilds: [{ id: 3n, unavailable: true }],
+  });
+  const messageEvent = await Effect.runPromise(decodeGatewayEvent("MESSAGE_CREATE", message));
+
+  if (!Predicate.isTagged(messageEvent, "MessageCreate")) {
+    throw new Error("Expected MessageCreate");
+  }
+
+  expectTypeOf(messageEvent.data.id).toEqualTypeOf<MessageId>();
+  expectTypeOf(messageEvent.data.channelId).toEqualTypeOf<ChannelId>();
+  expect(messageEvent.data).toMatchObject({ id: 5n, channelId: 2n, guildId: 3n, content: "Hello" });
+  expect(messageEvent.data.member).toMatchObject({ roles: [4n], nick: null });
+  expect(messageEvent.data.member).not.toHaveProperty("user");
+
+  const guild = await Effect.runPromise(decodeGatewayEvent("GUILD_CREATE", availableGuild));
+
+  if (!Predicate.isTagged(guild, "GuildCreate") || !("presences" in guild.data)) {
+    throw new Error("Expected an available GuildCreate");
+  }
+
+  expect(guild.data.presences).toEqual([
+    { user: { id: Schema.decodeSync(UserId)(user.id) }, status: "online" },
+  ]);
+
+  const patch = await Effect.runPromise(
+    decodeGatewayEvent("MESSAGE_UPDATE", { id: "5", channel_id: "2", edited_timestamp: null }),
+  );
+
+  expect(Predicate.isTagged(patch, "MessageUpdate")).toBe(true);
+
+  if (Predicate.isTagged(patch, "MessageUpdate")) {
+    expect(patch.data).toEqual({
+      id: Schema.decodeSync(MessageId)(message.id),
+      channelId: Schema.decodeSync(ChannelId)(channel.id),
+      editedTimestamp: null,
+    });
+  }
+
+  const memberPatch = await Effect.runPromise(
+    decodeGatewayEvent("GUILD_MEMBER_UPDATE", { guild_id: "3", user, roles: ["4"], nick: null }),
+  );
+
+  if (!Predicate.isTagged(memberPatch, "GuildMemberUpdate")) {
+    throw new Error("Expected GuildMemberUpdate");
+  }
+
+  expect(memberPatch.data).toMatchObject({
+    guildId: 3n,
+    user: { id: 1n },
+    roles: [4n],
+    nick: null,
+  });
+  expect(Object.hasOwn(memberPatch.data, "deaf")).toBe(false);
+});
+
+test("validates the interaction envelope and keeps fields for responding", async () => {
+  const data = { id: "9", type: 2, token: "interaction-test", data: { name: "ping" } };
+  const event = await Effect.runPromise(decodeGatewayEvent("INTERACTION_CREATE", data));
+  expect(Predicate.isTagged(event, "InteractionCreate")).toBe(true);
+
+  if (Predicate.isTagged(event, "InteractionCreate")) {
+    expect(event.data).toMatchObject({ ...data, id: 9n });
+  }
+});
+
+test("preserves unknown dispatch data and treats malformed known dispatches as decode errors", async () => {
+  const data = { nested: { raw_field: 7 }, unknown_null: null };
+
+  for (const eventName of ["SOME_FUTURE_EVENT", "toString"]) {
+    const event = await Effect.runPromise(decodeGatewayEvent(eventName, data));
+    expect(event).toEqual(UnknownEvent({ eventName, data }));
+    expect(event.data).toBe(data);
+  }
+
+  for (const [eventName, malformed] of [
+    ["READY", { ...ready, resume_gateway_url: "http://gateway.discord.gg" }],
+    ["MESSAGE_UPDATE", { id: "5", channel_id: "2", content: 42 }],
+    ["GUILD_MEMBER_UPDATE", { guild_id: "3", user }],
+    ["CHANNEL_CREATE", { ...channel, topic: 42 }],
+  ] as const) {
+    const error = await Effect.runPromise(Effect.flip(decodeGatewayEvent(eventName, malformed)));
+    expect(error).toBeInstanceOf(GatewayDecodeError);
+    expect(error.eventName).toBe(eventName);
+    expect(error.cause).toBeInstanceOf(Schema.SchemaError);
+  }
+});

@@ -1,8 +1,9 @@
-import { HashMap, Schema } from "effect";
+import { HashMap, Schema, Struct } from "effect";
 import * as BitSet from "@/util/bitset";
 import { PermissionFlags } from "@/model/permission/flags";
 import { RoleId } from "@/model/role/id";
 import { AvatarDecorationData, Collectibles, User } from "@/model/user/user";
+import { GuildId } from "./id";
 
 // https://docs.discord.com/developers/resources/guild#guild-member-object-guild-member-flags
 // Verified against current docs. Bit 1 << 8 is unassigned; only documented bits are
@@ -25,9 +26,11 @@ export type GuildMemberFlag = HashMap.HashMap.Key<typeof GuildMemberFlag>;
 const member = BitSet.make("GuildMemberBitSet", GuildMemberFlag);
 
 export const GuildMemberBitSet = member.BitSet;
+
 export type GuildMemberBitSet = InstanceType<typeof GuildMemberBitSet>;
 
 export const GuildMemberFlags = member.fromNumber;
+
 export type GuildMemberFlags = typeof GuildMemberFlags.Type;
 
 // https://docs.discord.com/developers/resources/guild#guild-member-object
@@ -62,6 +65,7 @@ const memberKeys = {
 } as const;
 
 export const GuildMember = Schema.Struct(memberFields).pipe(Schema.encodeKeys(memberKeys));
+
 export type GuildMember = typeof GuildMember.Type;
 
 // Lenient gateway decoder: same fields, but joined_at may also be absent.
@@ -70,4 +74,22 @@ export const GatewayGuildMember = Schema.Struct({
   ...memberFields,
   joinedAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
 }).pipe(Schema.encodeKeys(memberKeys));
+
 export type GatewayGuildMember = typeof GatewayGuildMember.Type;
+
+export const GatewayPartialMember = Schema.Struct(
+  Struct.map(memberFields, Schema.optionalKey),
+).pipe(Schema.encodeKeys(memberKeys));
+
+export const GatewayGuildMemberAdd = Schema.Struct({
+  ...memberFields,
+  guildId: GuildId,
+  user: User,
+}).pipe(Schema.encodeKeys({ ...memberKeys, guildId: "guild_id" }));
+
+export const GatewayGuildMemberUpdate = Schema.Struct({
+  ...Struct.map(memberFields, Schema.optionalKey),
+  guildId: GuildId,
+  user: User,
+  roles: memberFields.roles,
+}).pipe(Schema.encodeKeys({ ...memberKeys, guildId: "guild_id" }));

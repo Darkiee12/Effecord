@@ -74,4 +74,5 @@ export const AuditLogEvent = Schema.Enum({
   VoiceChannelStatusCreate: 192,
   VoiceChannelStatusDelete: 193,
 });
+
 export type AuditLogEvent = typeof AuditLogEvent.Type;

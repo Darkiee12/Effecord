@@ -1,10 +1,10 @@
 import { Schema } from "effect";
 
 import { PermissionFlags } from "@/model/permission";
-import { RoleColor, RoleColors } from "@/model/role/colors";
-import { RoleFlags } from "@/model/role/flags";
-import { RoleId } from "@/model/role/id";
-import { RoleTags } from "@/model/role/tags";
+import { RoleColor, RoleColors } from "./colors";
+import { RoleFlags } from "./flags";
+import { RoleId } from "./id";
+import { RoleTags } from "./tags";
 
 export { RoleId };
 
@@ -27,4 +27,5 @@ export const Role = Schema.Struct({
     unicodeEmoji: "unicode_emoji",
   }),
 );
+
 export type Role = typeof Role.Type;

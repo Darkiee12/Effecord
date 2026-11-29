@@ -199,6 +199,7 @@ const knownChannelSchemas = {
 };
 
 export const KnownChannel = Schema.Union(Record.values(knownChannelSchemas));
+
 export type KnownChannel = typeof KnownChannel.Type;
 
 export const UnknownChannel = Schema.StructWithRest(
@@ -222,9 +223,11 @@ export const ObfuscatedGuildChannel = Schema.Struct({
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
 
 export const Channel = Schema.Union([KnownChannel, UnknownChannel]);
+
 export type Channel = typeof Channel.Type;
 
 export const GatewayChannel = Schema.Union([KnownChannel, ObfuscatedGuildChannel, UnknownChannel]);
+
 export type GatewayChannel = typeof GatewayChannel.Type;
 
 export const PartialChannel = Schema.Struct({
@@ -235,6 +238,7 @@ export const PartialChannel = Schema.Struct({
   permissions: Schema.optionalKey(Schema.String),
   appPermissions: Schema.optionalKey(Schema.String),
 }).pipe(Schema.encodeKeys(wireKeys));
+
 export type PartialChannel = typeof PartialChannel.Type;
 
 export const PrivateChannelTags = ["DM", "GroupDM"] as const satisfies ReadonlyArray<

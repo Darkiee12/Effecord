@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { GuildId } from "@/model/guild/id";
+import { GuildId } from "./id";
 import { UserId } from "@/model/user/user";
 
 // Minimal creator partial: full user objects are owned by the user module;
@@ -10,6 +10,7 @@ export const GuildTemplateCreator = Schema.Struct({
   discriminator: Schema.optionalKey(Schema.String),
   avatar: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
+
 export type GuildTemplateCreator = typeof GuildTemplateCreator.Type;
 
 // https://docs.discord.com/developers/resources/guild-template#guild-template-object
@@ -39,4 +40,5 @@ export const GuildTemplate = Schema.Struct({
     isDirty: "is_dirty",
   }),
 );
+
 export type GuildTemplate = typeof GuildTemplate.Type;

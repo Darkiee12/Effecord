@@ -9,9 +9,11 @@ import { Activity } from "./activity";
 // status (Update Presence) and is accepted here so a documented value never crashes
 // the gateway decoder.
 export const PresenceStatus = Schema.Literals(["online", "idle", "dnd", "invisible", "offline"]);
+
 export type PresenceStatus = typeof PresenceStatus.Type;
 
 const ClientStatusValue = Schema.Literals(["online", "idle", "dnd"]);
+
 export type ClientStatusValue = typeof ClientStatusValue.Type;
 
 // https://docs.discord.com/developers/events/gateway-events#client-status-object
@@ -23,6 +25,7 @@ export const ClientStatus = Schema.Struct({
   web: Schema.optionalKey(ClientStatusValue),
   vr: Schema.optionalKey(ClientStatusValue),
 });
+
 export type ClientStatus = typeof ClientStatus.Type;
 
 // https://docs.discord.com/developers/events/gateway-events#presence-update
@@ -55,21 +58,30 @@ export const PresenceUser = Schema.Struct({
     avatarDecorationData: "avatar_decoration_data",
   }),
 );
+
 export type PresenceUser = typeof PresenceUser.Type;
 
 // https://docs.discord.com/developers/events/gateway-events#presence-update
 // guild_id is documented as a required key; it is optional here because presence
 // payloads embedded in non-guild contexts omit it. Absent and present both decode.
-export const Presence = Schema.Struct({
+const presenceFields = {
   user: PresenceUser,
   guildId: Schema.optionalKey(GuildId),
   status: PresenceStatus,
   activities: Schema.Array(Activity),
   clientStatus: ClientStatus,
-}).pipe(
-  Schema.encodeKeys({
-    guildId: "guild_id",
-    clientStatus: "client_status",
-  }),
-);
+};
+
+const presenceKeys = { guildId: "guild_id", clientStatus: "client_status" } as const;
+
+export const Presence = Schema.Struct(presenceFields).pipe(Schema.encodeKeys(presenceKeys));
+
 export type Presence = typeof Presence.Type;
+
+export const GatewayPresenceSnapshot = Schema.Struct({
+  ...presenceFields,
+  activities: Schema.optionalKey(presenceFields.activities),
+  clientStatus: Schema.optionalKey(ClientStatus),
+}).pipe(Schema.encodeKeys(presenceKeys));
+
+export type GatewayPresenceSnapshot = typeof GatewayPresenceSnapshot.Type;

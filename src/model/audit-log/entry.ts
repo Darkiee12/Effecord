@@ -19,6 +19,7 @@ export const AuditLogChange = Schema.Struct({
     oldValue: "old_value",
   }),
 );
+
 export type AuditLogChange = typeof AuditLogChange.Type;
 
 // https://docs.discord.com/developers/resources/audit-log#audit-log-entry-object-optional-audit-entry-info
@@ -50,6 +51,7 @@ export const OptionalAuditEntryInfo = Schema.Struct({
     integrationType: "integration_type",
   }),
 );
+
 export type OptionalAuditEntryInfo = typeof OptionalAuditEntryInfo.Type;
 
 // https://docs.discord.com/developers/resources/audit-log#audit-log-entry-object
@@ -68,6 +70,7 @@ export const AuditLogEntry = Schema.Struct({
     actionType: "action_type",
   }),
 );
+
 export type AuditLogEntry = typeof AuditLogEntry.Type;
 
 // Minimal partial integration: the full integration object is not owned by
@@ -86,6 +89,7 @@ export const PartialIntegration = Schema.Struct({
     applicationId: "application_id",
   }),
 );
+
 export type PartialIntegration = typeof PartialIntegration.Type;
 
 // https://docs.discord.com/developers/resources/audit-log#audit-log-object
@@ -114,4 +118,5 @@ export const AuditLog = Schema.Struct({
     webhooks: "webhooks",
   }),
 );
+
 export type AuditLog = typeof AuditLog.Type;

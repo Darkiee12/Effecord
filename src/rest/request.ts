@@ -13,6 +13,7 @@ export interface Request<Name extends string = string> {
   readonly method: HttpMethod;
   readonly route: Route<Name>;
   readonly http: HttpClientRequest.HttpClientRequest;
+  readonly auth: boolean;
 }
 
 /**
@@ -30,10 +31,17 @@ const mapHttp = <Name extends string>(
 const make = <const Name extends string>(
   method: HttpMethod,
   route: Route<Name>,
+  options?: { readonly auth?: boolean },
 ): Request<Name> => ({
   method,
   route,
   http: HttpClientRequest.make(method)(route.path),
+  auth: options?.auth ?? true,
+});
+
+const unauthenticated = <Name extends string>(request: Request<Name>): Request<Name> => ({
+  ...request,
+  auth: false,
 });
 
 /**
@@ -44,6 +52,16 @@ const headers = <Name extends string>(
   input: Headers.Input,
 ): Request<Name> => mapHttp(request, HttpClientRequest.setHeaders(input));
 
+const AuditLogReason = Schema.String.check(
+  Schema.isBetweenCodePoints(1, 512),
+  Schema.makeFilter((reason) => reason.isWellFormed() || "Expected valid Unicode"),
+);
+
+const auditLogReason = <Name extends string>(request: Request<Name>, reason: string) =>
+  Schema.decodeEffect(AuditLogReason)(reason).pipe(
+    Effect.map((value) => headers(request, { "X-Audit-Log-Reason": encodeURIComponent(value) })),
+  );
+
 /**
  * Set URL query parameters.
  */
@@ -51,6 +69,15 @@ const query = <Name extends string>(
   request: Request<Name>,
   input: UrlParams.Input,
 ): Request<Name> => mapHttp(request, HttpClientRequest.setUrlParams(input));
+
+/**
+ * Encode and validate URL query parameters using an Effect Schema.
+ */
+const schemaQuery = <Name extends string, S extends Schema.Encoder<UrlParams.Input>>(
+  request: Request<Name>,
+  schema: S,
+  input: NoInfer<S["Type"]>,
+) => Schema.encodeEffect(schema)(input).pipe(Effect.map((encoded) => query(request, encoded)));
 
 /**
  * Encode a request body using an Effect Schema.
@@ -77,8 +104,11 @@ const multipart = <Name extends string>(request: Request<Name>, body: FormData):
 
 export const Request = {
   make,
+  unauthenticated,
   headers,
+  auditLogReason,
   query,
+  schemaQuery,
   json,
   multipart,
 };

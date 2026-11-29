@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Match, Schema } from "effect";
 import { Channel } from "@/model/channel";
 
 const token = Bun.env.DISCORD_TOKEN;
@@ -30,55 +30,42 @@ for (const channel of channels) {
   console.log("ID:", channel.id);
   console.log("Discord type:", channel.type);
 
-  switch (channel._tag) {
-    case "GuildText":
-    case "GuildAnnouncement": {
-      console.log("Name:", channel.name);
-      console.log("Topic:", channel.topic);
-      console.log("Last message:", channel.lastMessageId);
+  Match.value(channel).pipe(
+    Match.tag("GuildText", "GuildAnnouncement", (textChannel) => {
+      console.log("Name:", textChannel.name);
+      console.log("Topic:", textChannel.topic);
+      console.log("Last message:", textChannel.lastMessageId);
 
-      if (channel.permissionOverwrites) {
+      if (textChannel.permissionOverwrites) {
         console.log("Permission overwrites:");
 
-        for (const overwrite of channel.permissionOverwrites) {
+        for (const overwrite of textChannel.permissionOverwrites) {
           console.log("  Target:", overwrite.id);
           console.log("  Allow:", overwrite.allow.toArray());
           console.log("  Deny:", overwrite.deny.toArray());
         }
       }
-      break;
-    }
-
-    case "GuildVoice":
-    case "GuildStage": {
-      console.log("Name:", channel.name);
-      console.log("Bitrate:", channel.bitrate);
-      console.log("User limit:", channel.userLimit);
-      break;
-    }
-
-    case "GuildForum":
-    case "GuildMedia": {
-      console.log("Name:", channel.name);
-      console.log("Available tags:", channel.availableTags);
-      console.log("Default layout:", channel.defaultForumLayout);
-      break;
-    }
-
-    case "GuildCategory": {
-      console.log("Category:", channel.name);
-      break;
-    }
-
-    case "Unknown": {
+    }),
+    Match.tag("GuildVoice", "GuildStage", (voiceChannel) => {
+      console.log("Name:", voiceChannel.name);
+      console.log("Bitrate:", voiceChannel.bitrate);
+      console.log("User limit:", voiceChannel.userLimit);
+    }),
+    Match.tag("GuildForum", "GuildMedia", (forumChannel) => {
+      console.log("Name:", forumChannel.name);
+      console.log("Available tags:", forumChannel.availableTags);
+      console.log("Default layout:", forumChannel.defaultForumLayout);
+    }),
+    Match.tag("GuildCategory", (category) => {
+      console.log("Category:", category.name);
+    }),
+    Match.tag("Unknown", () => {
       console.log("Unknown Discord channel type");
-      break;
-    }
-
-    default: {
-      console.log("Recognized channel:", channel._tag);
-    }
-  }
+    }),
+    Match.orElse((other) => {
+      console.log("Recognized channel:", other._tag);
+    }),
+  );
 
   // Uses your actual BitSet class.
   if (channel.flags) {

@@ -3,8 +3,6 @@ import { DateTime, Schema } from "effect";
 import {
   Application,
   ApplicationEventWebhookStatus,
-  ApplicationFlags,
-  ApplicationFlagsNew,
   ApplicationId,
   InstallParams,
   Team,
@@ -93,6 +91,7 @@ describe("application resource", () => {
       scopes: ["applications.commands", "bot"],
       permissions: "2048",
     });
+
     expect(params.permissions).toBe("2048");
     expect(() =>
       Schema.decodeUnknownSync(InstallParams)({ scopes: [], permissions: 2048 }),
@@ -118,6 +117,7 @@ describe("webhook resource", () => {
       token: "test-webhook-token",
       application_id: null,
     };
+
     const webhook = Schema.decodeSync(Webhook)(wire);
     expect(webhook.type).toBe(WebhookType.enums.Incoming);
     expect(Schema.encodeSync(Webhook)(webhook)).toEqual(wire);
@@ -136,6 +136,7 @@ describe("webhook resource", () => {
       source_guild: { id: "56188498421476534", name: "Guildy name" },
       source_channel: { id: "5618852344134324", name: "announcements" },
     };
+
     expect(Schema.encodeSync(Webhook)(Schema.decodeSync(Webhook)(wire))).toEqual(wire);
   });
 
@@ -148,6 +149,7 @@ describe("webhook resource", () => {
       avatar: null,
       application_id: null,
     };
+
     expect(() => Schema.decodeUnknownSync(Webhook)(wire)).toThrow();
     expect(WebhookType.enums.Application).toBe(3);
   });
@@ -185,6 +187,7 @@ describe("invite resource", () => {
       temporary: false,
       created_at: "2024-01-02T03:04:05.000Z",
     };
+
     const decoded = Schema.decodeSync(ExtendedInvite)(extended);
     expect(decoded.uses).toBe(1);
     expect(Schema.encodeSync(ExtendedInvite)(decoded)).toEqual(extended);

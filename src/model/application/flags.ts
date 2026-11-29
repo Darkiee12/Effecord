@@ -22,10 +22,13 @@ export type ApplicationFlag = HashMap.HashMap.Key<typeof ApplicationFlag>;
 const flags = BitSet.make("ApplicationBitSet", ApplicationFlag);
 
 export const ApplicationBitSet = flags.BitSet;
+
 export type ApplicationBitSet = InstanceType<typeof ApplicationBitSet>;
 
 export const ApplicationFlags = flags.fromNumber;
+
 export type ApplicationFlags = typeof ApplicationFlags.Type;
 
 export const ApplicationFlagsNew = flags.fromString;
+
 export type ApplicationFlagsNew = typeof ApplicationFlagsNew.Type;

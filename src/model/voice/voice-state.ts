@@ -37,6 +37,7 @@ export const VoiceState = Schema.Struct({
     requestToSpeakTimestamp: "request_to_speak_timestamp",
   }),
 );
+
 export type VoiceState = typeof VoiceState.Type;
 
 // https://docs.discord.com/developers/resources/voice#voice-region-object
@@ -47,4 +48,5 @@ export const VoiceRegion = Schema.Struct({
   deprecated: Schema.Boolean,
   custom: Schema.Boolean,
 });
+
 export type VoiceRegion = typeof VoiceRegion.Type;

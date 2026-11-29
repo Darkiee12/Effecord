@@ -23,6 +23,7 @@ export const ActionRowChildComponent = Schema.Union([
   MentionableSelectComponent,
   ChannelSelectComponent,
 ]);
+
 export type ActionRowChildComponent = typeof ActionRowChildComponent.Type;
 
 export const ActionRowComponent = Schema.Struct({
@@ -33,6 +34,7 @@ export const ActionRowComponent = Schema.Struct({
     Schema.isMaxLength(5),
   ),
 });
+
 export type ActionRowComponent = typeof ActionRowComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#text-display-structure
@@ -41,6 +43,7 @@ export const TextDisplayComponent = Schema.Struct({
   id: Schema.optionalKey(Schema.Int),
   content: Schema.String,
 });
+
 export type TextDisplayComponent = typeof TextDisplayComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#thumbnail-structure
@@ -51,6 +54,7 @@ export const ThumbnailComponent = Schema.Struct({
   description: Schema.optionalKey(Schema.NullOr(Schema.String)),
   spoiler: Schema.optionalKey(Schema.Boolean),
 });
+
 export type ThumbnailComponent = typeof ThumbnailComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#section-structure
@@ -65,6 +69,7 @@ export const SectionComponent = Schema.Struct({
   ),
   accessory: Schema.Union([ButtonComponent, ThumbnailComponent]),
 });
+
 export type SectionComponent = typeof SectionComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#media-gallery-item-structure
@@ -73,6 +78,7 @@ export const MediaGalleryItem = Schema.Struct({
   description: Schema.optionalKey(Schema.NullOr(Schema.String)),
   spoiler: Schema.optionalKey(Schema.Boolean),
 });
+
 export type MediaGalleryItem = typeof MediaGalleryItem.Type;
 
 // https://docs.discord.com/developers/components/reference#media-gallery-structure
@@ -81,6 +87,7 @@ export const MediaGalleryComponent = Schema.Struct({
   id: Schema.optionalKey(Schema.Int),
   items: Schema.Array(MediaGalleryItem).check(Schema.isMinLength(1), Schema.isMaxLength(10)),
 });
+
 export type MediaGalleryComponent = typeof MediaGalleryComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#file-structure
@@ -92,6 +99,7 @@ export const FileComponent = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   size: Schema.optionalKey(Schema.Int),
 });
+
 export type FileComponent = typeof FileComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#separator-structure
@@ -101,6 +109,7 @@ export const SeparatorComponent = Schema.Struct({
   divider: Schema.optionalKey(Schema.Boolean),
   spacing: Schema.optionalKey(SeparatorSpacing),
 });
+
 export type SeparatorComponent = typeof SeparatorComponent.Type;
 
 // https://docs.discord.com/developers/components/reference#container-structure
@@ -112,6 +121,7 @@ export const ContainerChildComponent = Schema.Union([
   SeparatorComponent,
   FileComponent,
 ]);
+
 export type ContainerChildComponent = typeof ContainerChildComponent.Type;
 
 export const ContainerComponent = Schema.Struct({
@@ -125,6 +135,7 @@ export const ContainerComponent = Schema.Struct({
     accentColor: "accent_color",
   }),
 );
+
 export type ContainerComponent = typeof ContainerComponent.Type;
 
 // Every component allowed in a message (top level or nested). Modal-only
@@ -146,4 +157,5 @@ export const MessageComponent = Schema.Union([
   SeparatorComponent,
   ContainerComponent,
 ]);
+
 export type MessageComponent = typeof MessageComponent.Type;

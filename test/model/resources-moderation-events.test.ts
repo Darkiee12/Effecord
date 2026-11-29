@@ -70,6 +70,7 @@ describe("audit log resource", () => {
         },
       ],
     };
+
     const log = Schema.decodeSync(AuditLog)(wire);
     expect(log.auditLogEntries).toHaveLength(1);
     expect(log.integrations?.[0]?.account.name).toBe("twitchusername");
@@ -171,6 +172,7 @@ describe("scheduled events and stage instances", () => {
       discoverable_disabled: false,
       guild_scheduled_event_id: "947656305244532806",
     };
+
     const stage = Schema.decodeSync(StageInstance)(wire);
     expect(stage.privacyLevel).toBe(StagePrivacyLevel.enums.GuildOnly);
     expect(Schema.encodeSync(StageInstance)(stage)).toEqual(wire);
@@ -193,6 +195,7 @@ describe("entitlements and skus", () => {
       ends_at: null,
       guild_id: "1015034326372454400",
     };
+
     const entitlement = Schema.decodeSync(Entitlement)(wire);
     expect(entitlement.type).toBe(EntitlementType.enums.ApplicationSubscription);
     expect(Schema.encodeSync(Entitlement)(entitlement)).toEqual(wire);
@@ -208,6 +211,7 @@ describe("entitlements and skus", () => {
       slug: "test-premium",
       flags: 128,
     };
+
     const sku = Schema.decodeSync(Sku)(wire);
     expect(sku.type).toBe(SkuType.enums.Subscription);
     expect(sku.flags.has("GuildSubscription")).toBe(true);
@@ -246,6 +250,7 @@ describe("guild onboarding, soundboard, and template", () => {
       enabled: true,
       mode: 0,
     };
+
     const onboarding = Schema.decodeSync(GuildOnboarding)(wire);
     expect(onboarding.mode).toBe(OnboardingMode.enums.OnboardingDefault);
     expect(onboarding.prompts[0]?.type).toBe(OnboardingPromptType.enums.MultipleChoice);
@@ -265,12 +270,14 @@ describe("guild onboarding, soundboard, and template", () => {
         guild_id: "613425648685547541",
         available: true,
       };
+
       expect(Schema.encodeSync(SoundboardSound)(Schema.decodeSync(SoundboardSound)(wire))).toEqual(
         wire,
       );
     }
+
     expect(() =>
-      Schema.decodeUnknownSync(SoundboardSound)({
+      Schema.decodeSync(SoundboardSound)({
         name: "x",
         sound_id: "1",
         volume: 2,
@@ -295,6 +302,7 @@ describe("guild onboarding, soundboard, and template", () => {
       serialized_source_guild: { name: "Friends & Family", roles: [] },
       is_dirty: null,
     };
+
     const template = Schema.decodeSync(GuildTemplate)(wire);
     expect(template.code).toBe("hgM48av5Q69A");
     expectTypeOf<GuildTemplate["code"]>().toEqualTypeOf<string>();

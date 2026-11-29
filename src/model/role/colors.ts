@@ -2,7 +2,9 @@ import { Schema } from "effect";
 
 export const RoleColor = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffffff }));
 export const RoleColour = RoleColor;
+
 export type RoleColor = typeof RoleColor.Type;
+
 export type RoleColour = RoleColor;
 
 export const RoleColors = Schema.Struct({
@@ -16,4 +18,5 @@ export const RoleColors = Schema.Struct({
     tertiaryColor: "tertiary_color",
   }),
 );
+
 export type RoleColors = typeof RoleColors.Type;

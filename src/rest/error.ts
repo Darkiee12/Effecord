@@ -1,4 +1,3 @@
-// oxlint-disable effecttsgo/unstable-api-usage
 import { Effect, Schema } from "effect";
 import { HttpClientResponse } from "effect/http";
 import type { Request } from "./request";

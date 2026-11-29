@@ -19,4 +19,5 @@ export const RoleTags = Schema.Struct({
     guildConnections: "guild_connections",
   }),
 );
+
 export type RoleTags = typeof RoleTags.Type;

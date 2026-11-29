@@ -35,6 +35,7 @@ export const GuildFeature = Schema.Enum({
   VipRegions: "VIP_REGIONS",
   WelcomeScreenEnabled: "WELCOME_SCREEN_ENABLED",
 });
+
 export type GuildFeature = typeof GuildFeature.Type;
 
 export const MutableGuildFeature = Schema.Enum({
@@ -43,6 +44,7 @@ export const MutableGuildFeature = Schema.Enum({
   InvitesDisabled: GuildFeature.enums.InvitesDisabled,
   RaidAlertsDisabled: GuildFeature.enums.RaidAlertsDisabled,
 });
+
 export type MutableGuildFeature = typeof MutableGuildFeature.Type;
 
 const isKnownGuildFeature = Schema.is(GuildFeature);
@@ -54,4 +56,5 @@ export const UnknownGuildFeature = Schema.String.check(
 export type UnknownGuildFeature = typeof UnknownGuildFeature.Type;
 
 export const GuildFeatureValue = Schema.Union([GuildFeature, UnknownGuildFeature]);
+
 export type GuildFeatureValue = typeof GuildFeatureValue.Type;

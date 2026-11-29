@@ -13,6 +13,7 @@ export const ActivityType = Schema.Enum({
   Custom: 4,
   Competing: 5,
 });
+
 export type ActivityType = typeof ActivityType.Type;
 
 // https://docs.discord.com/developers/events/gateway-events#activity-object-status-display-types
@@ -21,12 +22,14 @@ export const StatusDisplayType = Schema.Enum({
   State: 1,
   Details: 2,
 });
+
 export type StatusDisplayType = typeof StatusDisplayType.Type;
 
 export const ActivityTimestamps = Schema.Struct({
   start: Schema.optionalKey(Schema.Int),
   end: Schema.optionalKey(Schema.Int),
 });
+
 export type ActivityTimestamps = typeof ActivityTimestamps.Type;
 
 // https://docs.discord.com/developers/events/gateway-events#activity-object-activity-emoji
@@ -37,6 +40,7 @@ export const ActivityEmoji = Schema.Struct({
   id: Schema.optionalKey(Schema.NullOr(EmojiId)),
   animated: Schema.optionalKey(Schema.Boolean),
 });
+
 export type ActivityEmoji = typeof ActivityEmoji.Type;
 
 // https://docs.discord.com/developers/events/gateway-events#activity-object-activity-party
@@ -44,6 +48,7 @@ export const ActivityParty = Schema.Struct({
   id: Schema.optionalKey(Schema.String),
   size: Schema.optionalKey(Schema.Tuple([Schema.Int, Schema.Int])),
 });
+
 export type ActivityParty = typeof ActivityParty.Type;
 
 // https://docs.discord.com/developers/events/gateway-events#activity-object-activity-assets
@@ -66,6 +71,7 @@ export const ActivityAssets = Schema.Struct({
     inviteCoverImage: "invite_cover_image",
   }),
 );
+
 export type ActivityAssets = typeof ActivityAssets.Type;
 
 // https://docs.discord.com/developers/events/gateway-events#activity-object-activity-secrets
@@ -74,6 +80,7 @@ export const ActivitySecrets = Schema.Struct({
   spectate: Schema.optionalKey(Schema.String),
   match: Schema.optionalKey(Schema.String),
 });
+
 export type ActivitySecrets = typeof ActivitySecrets.Type;
 
 export const ActivityFlag = HashMap.fromIterable([
@@ -93,9 +100,11 @@ export type ActivityFlag = HashMap.HashMap.Key<typeof ActivityFlag>;
 const activity = BitSet.make("ActivityBitSet", ActivityFlag);
 
 export const ActivityBitSet = activity.BitSet;
+
 export type ActivityBitSet = InstanceType<typeof ActivityBitSet>;
 
 export const ActivityFlags = activity.fromNumber;
+
 export type ActivityFlags = typeof ActivityFlags.Type;
 
 // https://docs.discord.com/developers/events/gateway-events#activity-object
@@ -132,4 +141,5 @@ export const Activity = Schema.Struct({
     stateUrl: "state_url",
   }),
 );
+
 export type Activity = typeof Activity.Type;

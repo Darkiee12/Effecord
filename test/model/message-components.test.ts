@@ -41,6 +41,7 @@ describe("component types", () => {
     expect(ComponentType.enums.RadioGroup).toBe(21);
     expect(ComponentType.enums.CheckboxGroup).toBe(22);
     expect(ComponentType.enums.Checkbox).toBe(23);
+
     for (const wire of [0, 15, 16, 20, 24, -1, 1.5, "1", null]) {
       expect(() => Schema.decodeUnknownSync(ComponentType)(wire)).toThrow();
     }
@@ -98,6 +99,7 @@ describe("selects", () => {
         { label: "Butterfly", value: "butterfly" },
       ],
     } as const;
+
     const select = Schema.decodeSync(StringSelectComponent)(wire);
     expect(select.options[0]?.emoji?.name).toBe("🐜");
     expect(Schema.encodeSync(StringSelectComponent)(select)).toEqual(wire);
@@ -119,6 +121,7 @@ describe("selects", () => {
     ] as const) {
       expect(Schema.encodeSync(schema)(Schema.decodeSync(schema)(wire))).toEqual(wire);
     }
+
     expect(() =>
       Schema.decodeUnknownSync(ChannelSelectComponent)({ type: 8, custom_id: "c", custom: 1 }),
     ).not.toThrow();
@@ -134,6 +137,7 @@ describe("layout and content components", () => {
         { type: 2, style: 5, label: "Learn more", url: "https://example.com" },
       ],
     } as const;
+
     const row = Schema.decodeSync(ActionRowComponent)(wire);
     expect(row.components.length).toBe(2);
     expect(Schema.encodeSync(ActionRowComponent)(row)).toEqual(wire);
@@ -145,6 +149,7 @@ describe("layout and content components", () => {
       style: 1,
       custom_id: `b${i}`,
     }));
+
     expect(() => Schema.decodeUnknownSync(ActionRowComponent)({ type: 1, components })).toThrow();
   });
 
@@ -154,6 +159,7 @@ describe("layout and content components", () => {
       components: [{ type: 10, content: "# Changelog" }],
       accessory: { type: 11, media: { url: "https://example.com/preview.webp" } },
     } as const;
+
     expect(Schema.encodeSync(SectionComponent)(Schema.decodeSync(SectionComponent)(wire))).toEqual(
       wire,
     );
@@ -176,6 +182,7 @@ describe("layout and content components", () => {
         },
       ],
     } as const;
+
     const container = Schema.decodeSync(ContainerComponent)(wire);
     expect(container.accentColor).toBe(703487);
     expect(Schema.encodeSync(ContainerComponent)(container)).toEqual(wire);
@@ -189,11 +196,13 @@ describe("layout and content components", () => {
   test("roundtrips file and thumbnail components", () => {
     const file = { type: 13, file: { url: "attachment://game.zip" } } as const;
     expect(Schema.encodeSync(FileComponent)(Schema.decodeSync(FileComponent)(file))).toEqual(file);
+
     const thumbnail = Schema.decodeSync(ThumbnailComponent)({
       type: 11,
       media: { url: "https://example.com/t.webp" },
       spoiler: true,
     });
+
     expect(thumbnail.spoiler).toBe(true);
     expectTypeOf<ThumbnailComponent["description"]>().toEqualTypeOf<string | null | undefined>();
   });
@@ -207,8 +216,10 @@ describe("modal components", () => {
       description: "Be honest",
       component: { type: 4, custom_id: "feedback", style: 2, required: true },
     } as const;
+
     const label = Schema.decodeSync(LabelComponent)(wire);
     expect(Schema.encodeSync(LabelComponent)(label)).toEqual(wire);
+
     if (label.component.type === 4) {
       expectTypeOf(label.component).toEqualTypeOf<TextInputComponent>();
     } else {
@@ -242,6 +253,7 @@ describe("modal components", () => {
     ] as const) {
       expect(Schema.encodeSync(schema)(Schema.decodeSync(schema)(wire))).toEqual(wire);
     }
+
     // Radio groups require at least 2 options.
     expect(() =>
       Schema.decodeSync(RadioGroupComponent)({
@@ -256,12 +268,14 @@ describe("modal components", () => {
 describe("message component unions", () => {
   test("dispatches on type and narrows variants", () => {
     const text = Schema.decodeSync(MessageComponent)({ type: 10, content: "hi" });
+
     if (text.type === 10) {
       expectTypeOf(text).toEqualTypeOf<TextDisplayComponent>();
       expect(text.content).toBe("hi");
     } else {
       throw new Error("Expected TextDisplay");
     }
+
     expect(() =>
       Schema.decodeUnknownSync(MessageComponent)({ type: 10, custom_id: "x" }),
     ).toThrow();
@@ -274,6 +288,7 @@ describe("message component unions", () => {
       label: "L",
       component: { type: 4, custom_id: "x", style: 1 },
     } as const;
+
     expect(() => Schema.decodeUnknownSync(MessageComponent)(label)).toThrow();
     expect(Schema.encodeSync(ModalComponent)(Schema.decodeSync(ModalComponent)(label))).toEqual(
       label,

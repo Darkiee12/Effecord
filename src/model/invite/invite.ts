@@ -13,6 +13,7 @@ export const InviteType = Schema.Enum({
   GroupDm: 1,
   Friend: 2,
 });
+
 export type InviteType = typeof InviteType.Type;
 
 // https://docs.discord.com/developers/resources/invite#invite-object-invite-target-types
@@ -20,22 +21,27 @@ export const InviteTargetType = Schema.Enum({
   Stream: 1,
   EmbeddedApplication: 2,
 });
+
 export type InviteTargetType = typeof InviteTargetType.Type;
 
 // https://docs.discord.com/developers/resources/invite#invite-object-guild-invite-flags
 export const GuildInviteFlag = HashMap.fromIterable([["IsGuestInvite", 1 << 0]] as const);
+
 export type GuildInviteFlag = HashMap.HashMap.Key<typeof GuildInviteFlag>;
 
 const guestInvite = BitSet.make("GuildInviteBitSet", GuildInviteFlag);
 
 export const GuildInviteBitSet = guestInvite.BitSet;
+
 export type GuildInviteBitSet = InstanceType<typeof GuildInviteBitSet>;
 
 export const GuildInviteFlags = guestInvite.fromNumber;
+
 export type GuildInviteFlags = typeof GuildInviteFlags.Type;
 
 // Invite codes are opaque strings, NOT snowflakes. Deliberately no brand.
 export const InviteCode = Schema.String;
+
 export type InviteCode = typeof InviteCode.Type;
 
 // Minimal partials: full guild/channel/user/role/application shapes are owned
@@ -57,6 +63,7 @@ export const InviteGuild = Schema.Struct({
     premiumSubscriptionCount: "premium_subscription_count",
   }),
 );
+
 export type InviteGuild = typeof InviteGuild.Type;
 
 export const InviteChannel = Schema.Struct({
@@ -64,6 +71,7 @@ export const InviteChannel = Schema.Struct({
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   type: Schema.optionalKey(Schema.Int),
 });
+
 export type InviteChannel = typeof InviteChannel.Type;
 
 export const InviteUser = Schema.Struct({
@@ -72,6 +80,7 @@ export const InviteUser = Schema.Struct({
   discriminator: Schema.optionalKey(Schema.String),
   avatar: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
+
 export type InviteUser = typeof InviteUser.Type;
 
 export const InviteApplication = Schema.Struct({
@@ -80,6 +89,7 @@ export const InviteApplication = Schema.Struct({
   icon: Schema.optionalKey(Schema.NullOr(Schema.String)),
   description: Schema.optionalKey(Schema.String),
 });
+
 export type InviteApplication = typeof InviteApplication.Type;
 
 export const InviteRole = Schema.Struct({
@@ -88,6 +98,7 @@ export const InviteRole = Schema.Struct({
   position: Schema.optionalKey(Schema.Int),
   color: Schema.optionalKey(Schema.Int),
 });
+
 export type InviteRole = typeof InviteRole.Type;
 
 // Deprecated per docs, retained minimally because `stage_instance` still
@@ -103,6 +114,7 @@ export const InviteStageInstance = Schema.Struct({
     speakerCount: "speaker_count",
   }),
 );
+
 export type InviteStageInstance = typeof InviteStageInstance.Type;
 
 // https://docs.discord.com/developers/resources/invite#invite-object
@@ -136,6 +148,7 @@ const inviteKeys = {
 } as const;
 
 export const Invite = Schema.Struct(inviteFields).pipe(Schema.encodeKeys(inviteKeys));
+
 export type Invite = typeof Invite.Type;
 
 // https://docs.discord.com/developers/resources/invite#invite-metadata-object
@@ -156,10 +169,12 @@ const inviteMetadataKeys = {
 export const InviteMetadata = Schema.Struct(inviteMetadataFields).pipe(
   Schema.encodeKeys(inviteMetadataKeys),
 );
+
 export type InviteMetadata = typeof InviteMetadata.Type;
 
 export const ExtendedInvite = Schema.Struct({
   ...inviteFields,
   ...inviteMetadataFields,
 }).pipe(Schema.encodeKeys({ ...inviteKeys, ...inviteMetadataKeys }));
+
 export type ExtendedInvite = typeof ExtendedInvite.Type;

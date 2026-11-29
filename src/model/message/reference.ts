@@ -16,6 +16,7 @@ export const MessageReferenceType = Schema.Enum({
   Default: 0,
   Forward: 1,
 });
+
 export type MessageReferenceType = typeof MessageReferenceType.Type;
 
 // https://docs.discord.com/developers/resources/message#message-reference-structure
@@ -33,6 +34,7 @@ export const MessageReference = Schema.Struct({
     failIfNotExists: "fail_if_not_exists",
   }),
 );
+
 export type MessageReference = typeof MessageReference.Type;
 
 // https://docs.discord.com/developers/resources/message#message-object-message-activity-types
@@ -44,6 +46,7 @@ export const MessageActivityType = Schema.Enum({
   JoinRequest: 5,
   StreamRequest: 6,
 });
+
 export type MessageActivityType = typeof MessageActivityType.Type;
 
 // https://docs.discord.com/developers/resources/message#message-activity-structure
@@ -55,6 +58,7 @@ export const MessageActivity = Schema.Struct({
     partyId: "party_id",
   }),
 );
+
 export type MessageActivity = typeof MessageActivity.Type;
 
 // https://docs.discord.com/developers/resources/message#channel-mention-structure
@@ -70,6 +74,7 @@ export const MentionChannel = Schema.Struct({
     guildId: "guild_id",
   }),
 );
+
 export type MentionChannel = typeof MentionChannel.Type;
 
 // https://docs.discord.com/developers/resources/message#message-snapshot-object
@@ -105,7 +110,9 @@ const SnapshotMessageBase = Schema.Struct(snapshotMessageBaseFields).pipe(
     stickerItems: "sticker_items",
   }),
 );
+
 type SnapshotMessageBase = typeof SnapshotMessageBase.Type;
+
 type SnapshotMessageBaseEncoded = typeof SnapshotMessageBase.Encoded;
 
 export interface SnapshotMessage extends SnapshotMessageBase {

@@ -68,6 +68,7 @@ describe("role model", () => {
       available_for_purchase: null,
       guild_connections: null,
     };
+
     const present = Schema.decodeSync(RoleTags)(wire);
     expect(Object.hasOwn(present, "premiumSubscriber")).toBe(true);
     expect(present.premiumSubscriber).toBeNull();
@@ -95,6 +96,7 @@ describe("role model", () => {
       secondary_color: 16759788,
       tertiary_color: 16761760,
     };
+
     expect(Schema.encodeSync(RoleColors)(Schema.decodeSync(RoleColors)(colors))).toEqual(colors);
     expect(
       Schema.encodeSync(RoleColors)(Schema.decodeSync(RoleColors)(exampleRole.colors)),
@@ -114,6 +116,7 @@ describe("role model", () => {
     ]) {
       expect(() => Schema.decodeUnknownSync(Role)(wire)).toThrow();
     }
+
     expect(() =>
       Schema.decodeUnknownSync(RoleColors)({ primary_color: 1, secondary_color: null }),
     ).toThrow();

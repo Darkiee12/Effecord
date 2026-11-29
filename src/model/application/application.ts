@@ -6,6 +6,7 @@ import { ApplicationFlags, ApplicationFlagsNew } from "./flags";
 import { Team } from "./team";
 
 export const ApplicationId = Snowflake.fromString.pipe(Schema.brand("ApplicationId"));
+
 export type ApplicationId = typeof ApplicationId.Type;
 
 // https://docs.discord.com/developers/resources/application#install-params-object
@@ -13,6 +14,7 @@ export const InstallParams = Schema.Struct({
   scopes: Schema.Array(Schema.String),
   permissions: Schema.String,
 });
+
 export type InstallParams = typeof InstallParams.Type;
 
 // https://docs.discord.com/developers/resources/application#application-object-application-integration-types
@@ -20,6 +22,7 @@ export const ApplicationIntegrationType = Schema.Enum({
   GuildInstall: 0,
   UserInstall: 1,
 });
+
 export type ApplicationIntegrationType = typeof ApplicationIntegrationType.Type;
 
 // https://docs.discord.com/developers/resources/application#application-object-application-event-webhook-status
@@ -28,6 +31,7 @@ export const ApplicationEventWebhookStatus = Schema.Enum({
   Enabled: 2,
   DisabledByDiscord: 3,
 });
+
 export type ApplicationEventWebhookStatus = typeof ApplicationEventWebhookStatus.Type;
 
 export const ApplicationIntegrationTypeConfig = Schema.Struct({
@@ -37,6 +41,7 @@ export const ApplicationIntegrationTypeConfig = Schema.Struct({
     oauth2InstallParams: "oauth2_install_params",
   }),
 );
+
 export type ApplicationIntegrationTypeConfig = typeof ApplicationIntegrationTypeConfig.Type;
 
 // Full user objects are owned by the user module; only UserId is imported to
@@ -49,6 +54,7 @@ export const PartialApplicationUser = Schema.Struct({
   avatar: Schema.optionalKey(Schema.NullOr(Schema.String)),
   bot: Schema.optionalKey(Schema.Boolean),
 });
+
 export type PartialApplicationUser = typeof PartialApplicationUser.Type;
 
 // https://docs.discord.com/developers/resources/application#application-object
@@ -122,4 +128,5 @@ export const Application = Schema.Struct({
     customInstallUrl: "custom_install_url",
   }),
 );
+
 export type Application = typeof Application.Type;

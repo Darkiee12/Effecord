@@ -42,4 +42,5 @@ export const MessageType = Schema.Enum({
   PurchaseNotification: 44,
   PollResult: 46,
 });
+
 export type MessageType = typeof MessageType.Type;

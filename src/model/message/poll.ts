@@ -8,6 +8,7 @@ export const PollEmoji = Schema.Struct({
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   animated: Schema.optionalKey(Schema.Boolean),
 });
+
 export type PollEmoji = typeof PollEmoji.Type;
 
 export const PollMedia = Schema.Struct({
@@ -15,6 +16,7 @@ export const PollMedia = Schema.Struct({
   text: Schema.optionalKey(Schema.NullOr(Schema.String)),
   emoji: Schema.optionalKey(PollEmoji),
 });
+
 export type PollMedia = typeof PollMedia.Type;
 
 // https://docs.discord.com/developers/resources/poll#poll-answer-object-poll-answer-object-structure
@@ -27,6 +29,7 @@ export const PollAnswer = Schema.Struct({
     pollMedia: "poll_media",
   }),
 );
+
 export type PollAnswer = typeof PollAnswer.Type;
 
 // https://docs.discord.com/developers/resources/poll#layout-type
@@ -34,6 +37,7 @@ export type PollAnswer = typeof PollAnswer.Type;
 export const PollLayoutType = Schema.Enum({
   Default: 1,
 });
+
 export type PollLayoutType = typeof PollLayoutType.Type;
 
 // https://docs.discord.com/developers/resources/poll#poll-results-object-poll-answer-count-object-structure
@@ -46,6 +50,7 @@ export const PollAnswerCount = Schema.Struct({
     meVoted: "me_voted",
   }),
 );
+
 export type PollAnswerCount = typeof PollAnswerCount.Type;
 
 // https://docs.discord.com/developers/resources/poll#poll-results-object-poll-results-object-structure
@@ -58,6 +63,7 @@ export const PollResults = Schema.Struct({
     answerCounts: "answer_counts",
   }),
 );
+
 export type PollResults = typeof PollResults.Type;
 
 // https://docs.discord.com/developers/resources/poll#poll-object-poll-object-structure
@@ -75,4 +81,5 @@ export const Poll = Schema.Struct({
     layoutType: "layout_type",
   }),
 );
+
 export type Poll = typeof Poll.Type;

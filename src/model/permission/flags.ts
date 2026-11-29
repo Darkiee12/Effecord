@@ -61,7 +61,9 @@ export type PermissionFlag = HashMap.HashMap.Key<typeof PermissionFlag>;
 const permission = BitSet.make("PermissionBitSet", PermissionFlag);
 
 export const Permission = permission.BitSet;
+
 export type PermissionBitSet = InstanceType<typeof Permission>;
 
 export const PermissionFlags = permission.fromString;
+
 export type PermissionFlags = typeof PermissionFlags.Type;

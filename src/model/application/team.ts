@@ -1,14 +1,17 @@
 import { Schema } from "effect";
 import * as Snowflake from "@/model/snowflake";
-import { UserId } from "@/model/user/";
+import { UserId } from "@/model/user";
 
 // https://docs.discord.com/developers/topics/teams#data-models-team-object
 export const TeamId = Snowflake.fromString.pipe(Schema.brand("TeamId"));
+
 export type TeamId = typeof TeamId.Type;
+
 export const TeamMembershipState = Schema.Enum({
   Invited: 1,
   Accepted: 2,
 });
+
 export type TeamMembershipState = typeof TeamMembershipState.Type;
 
 // Full user objects are owned by the user module; only the id is imported to
@@ -19,6 +22,7 @@ export const TeamMemberUser = Schema.Struct({
   discriminator: Schema.optionalKey(Schema.String),
   avatar: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
+
 export type TeamMemberUser = typeof TeamMemberUser.Type;
 
 export const TeamMember = Schema.Struct({
@@ -37,6 +41,7 @@ export const TeamMember = Schema.Struct({
     teamId: "team_id",
   }),
 );
+
 export type TeamMember = typeof TeamMember.Type;
 
 export const Team = Schema.Struct({
@@ -50,4 +55,5 @@ export const Team = Schema.Struct({
     ownerUserId: "owner_user_id",
   }),
 );
+
 export type Team = typeof Team.Type;

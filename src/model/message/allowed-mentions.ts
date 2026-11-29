@@ -4,6 +4,7 @@ import { UserId } from "@/model/user";
 
 // https://docs.discord.com/developers/resources/message#allowed-mentions-object-allowed-mention-types
 export const AllowedMentionType = Schema.Literals(["roles", "users", "everyone"]);
+
 export type AllowedMentionType = typeof AllowedMentionType.Type;
 
 // https://docs.discord.com/developers/resources/message#allowed-mentions-object
@@ -19,4 +20,5 @@ export const AllowedMentions = Schema.Struct({
     repliedUser: "replied_user",
   }),
 );
+
 export type AllowedMentions = typeof AllowedMentions.Type;

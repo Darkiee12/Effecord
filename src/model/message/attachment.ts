@@ -6,6 +6,7 @@ import { User } from "@/model/user/user";
 import { MessageApplication } from "./application";
 
 export const AttachmentId = Snowflake.fromString.pipe(Schema.brand("AttachmentId"));
+
 export type AttachmentId = typeof AttachmentId.Type;
 
 // https://docs.discord.com/developers/resources/message#attachment-object-attachment-flags
@@ -26,10 +27,12 @@ export type AttachmentFlag = HashMap.HashMap.Key<typeof AttachmentFlag>;
 const attachment = BitSet.make("AttachmentBitSet", AttachmentFlag);
 
 export const AttachmentBitSet = attachment.BitSet;
+
 export type AttachmentBitSet = InstanceType<typeof AttachmentBitSet>;
 
 // Attachment flags travel as JSON numbers on the wire.
 export const AttachmentFlags = attachment.fromNumber;
+
 export type AttachmentFlags = typeof AttachmentFlags.Type;
 
 // https://docs.discord.com/developers/resources/message#attachment-object-attachment-structure
@@ -65,4 +68,5 @@ export const Attachment = Schema.Struct({
     clipCreatedAt: "clip_created_at",
   }),
 );
+
 export type Attachment = typeof Attachment.Type;

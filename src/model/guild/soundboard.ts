@@ -1,10 +1,11 @@
 import { Schema } from "effect";
 import * as Snowflake from "@/model/snowflake";
-import { GuildId } from "@/model/guild/id";
+import { GuildId } from "./id";
 import { UserId } from "@/model/user/user";
 import { EmojiId } from "@/model/emoji/id";
 
 export const SoundboardSoundId = Snowflake.fromString.pipe(Schema.brand("SoundboardSoundId"));
+
 export type SoundboardSoundId = typeof SoundboardSoundId.Type;
 
 // Minimal creator partial: full user objects are owned by the user module;
@@ -15,13 +16,14 @@ export const SoundboardSoundUser = Schema.Struct({
   discriminator: Schema.optionalKey(Schema.String),
   avatar: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
+
 export type SoundboardSoundUser = typeof SoundboardSoundUser.Type;
 
 // https://docs.discord.com/developers/resources/soundboard#soundboard-sound-object
 export const SoundboardSound = Schema.Struct({
   name: Schema.String,
   soundId: SoundboardSoundId,
-  volume: Schema.Number,
+  volume: Schema.Finite,
   emojiId: Schema.NullOr(EmojiId),
   emojiName: Schema.NullOr(Schema.String),
   guildId: Schema.optionalKey(GuildId),
@@ -35,4 +37,5 @@ export const SoundboardSound = Schema.Struct({
     guildId: "guild_id",
   }),
 );
+
 export type SoundboardSound = typeof SoundboardSound.Type;

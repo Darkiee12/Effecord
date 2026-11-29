@@ -3,6 +3,7 @@ import * as Snowflake from "@/model/snowflake";
 import { EmojiId } from "@/model/emoji";
 
 export const ForumTagId = Snowflake.fromString.pipe(Schema.brand("ForumTagId"));
+
 export type ForumTagId = typeof ForumTagId.Type;
 
 const emojiKeys = {
@@ -29,6 +30,7 @@ export const DefaultReactionEmoji = Schema.Union([
   Schema.Struct(customEmoji).pipe(Schema.encodeKeys(emojiKeys)),
   Schema.Struct(unicodeEmoji).pipe(Schema.encodeKeys(emojiKeys)),
 ]);
+
 export type DefaultReactionEmoji = typeof DefaultReactionEmoji.Type;
 
 const tagFields = {
@@ -42,12 +44,14 @@ export const ForumTag = Schema.Union([
   Schema.Struct({ ...tagFields, ...unicodeEmoji }).pipe(Schema.encodeKeys(emojiKeys)),
   Schema.Struct({ ...tagFields, ...noEmoji }).pipe(Schema.encodeKeys(emojiKeys)),
 ]);
+
 export type ForumTag = typeof ForumTag.Type;
 
 export const ForumSortOrder = Schema.Enum({
   LatestActivity: 0,
   CreationDate: 1,
 });
+
 export type ForumSortOrder = typeof ForumSortOrder.Type;
 
 export const ForumLayout = Schema.Enum({
@@ -55,4 +59,5 @@ export const ForumLayout = Schema.Enum({
   ListView: 1,
   GalleryView: 2,
 });
+
 export type ForumLayout = typeof ForumLayout.Type;

@@ -5,6 +5,8 @@ import { TestClock } from "effect/testing";
 
 import { DiscordRest } from "@/rest/client";
 import { DiscordApiError, DiscordErrorBody } from "@/rest/error";
+import { DiscordRateLimitCoordinator } from "@/rest/ratelimiter";
+import { UserId } from "@/model/user";
 
 const user = {
   id: "123",
@@ -17,7 +19,7 @@ const user = {
 const response = (
   request: Parameters<typeof HttpClientResponse.fromWeb>[0],
   status: number,
-  body: unknown,
+  body: Schema.Json,
   headers: Record<string, string> = {},
 ) =>
   HttpClientResponse.fromWeb(
@@ -31,16 +33,60 @@ const response = (
 const runRest = <A, E>(
   http: HttpClient.HttpClient,
   program: Effect.Effect<A, E, DiscordRest | TestClock.TestClock>,
-) =>
-  Effect.runPromise(
+  invalidRequestLimit?: number,
+) => {
+  const token = Redacted.make("test-token");
+
+  const rest =
+    invalidRequestLimit === undefined
+      ? DiscordRest.layer(token)
+      : DiscordRest.layerWithCoordinator(token).pipe(
+          Layer.provide(
+            DiscordRateLimitCoordinator.layerWithInvalidRequestLimit(invalidRequestLimit),
+          ),
+        );
+
+  return Effect.runPromise(
     Effect.provide(
       program,
-      DiscordRest.layer(Redacted.make("test-token")).pipe(
+      rest.pipe(
         Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
         Layer.provideMerge(TestClock.layer()),
       ),
     ),
   );
+};
+
+test("an injected REST coordinator gates independent routes at its configured invalid-request limit", async () => {
+  let calls = 0;
+
+  const http = HttpClient.make((request) =>
+    Effect.sync(() => {
+      calls++;
+
+      return calls === 1
+        ? response(request, 401, { message: "Unauthorized" })
+        : response(request, 200, user);
+    }),
+  );
+
+  await runRest(
+    http,
+    Effect.gen(function* () {
+      const rest = yield* DiscordRest;
+      expect(yield* rest.users.getCurrent.pipe(Effect.flip)).toMatchObject({ status: 401 });
+      const id = yield* Schema.decodeEffect(UserId)(user.id);
+      const next = yield* rest.users.get({ userId: id }).pipe(Effect.forkChild);
+      yield* TestClock.adjust(599_999);
+      expect(yield* Fiber.await(next).pipe(Effect.timeoutOption(0))).toEqual(Option.none());
+      expect(calls).toBe(1);
+      yield* TestClock.adjust(1);
+      expect((yield* Fiber.join(next)).id).toBe(id);
+      expect(calls).toBe(2);
+    }),
+    1,
+  );
+});
 
 test("fractional retry_after decodes as seconds", () => {
   const body = Schema.decodeSync(DiscordErrorBody)({
@@ -48,14 +94,17 @@ test("fractional retry_after decodes as seconds", () => {
     retry_after: 0.125,
     global: false,
   });
+
   expect(body.retryAfter).toBe(0.125);
 });
 
 test("429 body deadline reaches the coordinator before retry", async () => {
   let calls = 0;
+
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
       calls++;
+
       return calls === 1
         ? response(request, 429, { message: "limited", retry_after: 0.125 })
         : response(request, 200, user);
@@ -66,7 +115,8 @@ test("429 body deadline reaches the coordinator before retry", async () => {
     http,
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
-      const pending = yield* rest.getCurrentUser().pipe(Effect.forkChild);
+      const pending = yield* rest.users.getCurrent.pipe(Effect.forkChild);
+
       for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
       expect(calls).toBe(1);
       yield* TestClock.adjust("124 millis");
@@ -80,9 +130,11 @@ test("429 body deadline reaches the coordinator before retry", async () => {
 
 test("429 retries stop after three retries", async () => {
   let calls = 0;
+
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
       calls++;
+
       return response(request, 429, { message: "limited", retry_after: 0 });
     }),
   );
@@ -91,7 +143,7 @@ test("429 retries stop after three retries", async () => {
     http,
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
-      const result = yield* rest.getCurrentUser().pipe(Effect.flip);
+      const result = yield* rest.users.getCurrent.pipe(Effect.flip);
       expect(result).toBeInstanceOf(DiscordApiError);
       expect(calls).toBe(4);
     }),
@@ -101,9 +153,11 @@ test("429 retries stop after three retries", async () => {
 test("interruption during HTTP frees the reservation", async () => {
   let calls = 0;
   const entered = await Effect.runPromise(Deferred.make<void>());
+
   const http = HttpClient.make((request) =>
     Effect.suspend(() => {
       calls++;
+
       return calls === 1
         ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
         : Effect.succeed(response(request, 200, user));
@@ -114,10 +168,10 @@ test("interruption during HTTP frees the reservation", async () => {
     http,
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
-      const interrupted = yield* rest.getCurrentUser().pipe(Effect.forkChild);
+      const interrupted = yield* rest.users.getCurrent.pipe(Effect.forkChild);
       yield* Deferred.await(entered);
       yield* Fiber.interrupt(interrupted);
-      expect((yield* rest.getCurrentUser()).username).toBe("rate-limit-test");
+      expect((yield* rest.users.getCurrent).username).toBe("rate-limit-test");
       expect(calls).toBe(2);
     }),
   );
@@ -125,9 +179,11 @@ test("interruption during HTTP frees the reservation", async () => {
 
 test("non-429 Discord errors decode into DiscordApiError without retrying and observe headers", async () => {
   let calls = 0;
+
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
       calls++;
+
       return calls === 1
         ? response(
             request,
@@ -151,8 +207,9 @@ test("non-429 Discord errors decode into DiscordApiError without retrying and ob
     http,
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
-      const error = yield* rest.getCurrentUser().pipe(Effect.flip);
+      const error = yield* rest.users.getCurrent.pipe(Effect.flip);
       expect(error).toBeInstanceOf(DiscordApiError);
+
       if (error instanceof DiscordApiError) {
         expect(error.status).toBe(403);
         expect(error.method).toBe("GET");
@@ -161,10 +218,11 @@ test("non-429 Discord errors decode into DiscordApiError without retrying and ob
         expect(error.body.message).toBe("Missing Permissions");
         expect(error.body.errors).toEqual({ _errors: [{ code: "MISSING", message: "Denied" }] });
       }
+
       expect(calls).toBe(1);
 
       // Rate-limit headers from the 403 were observed before returning the error.
-      const next = yield* rest.getCurrentUser().pipe(Effect.forkChild);
+      const next = yield* rest.users.getCurrent.pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       yield* TestClock.adjust("199 millis");
       expect(calls).toBe(1);
@@ -177,9 +235,11 @@ test("non-429 Discord errors decode into DiscordApiError without retrying and ob
 
 test("malformed non-2xx and 429 bodies fall back cleanly", async () => {
   let calls = 0;
+
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
       calls++;
+
       if (calls === 1) {
         return HttpClientResponse.fromWeb(
           request,
@@ -189,6 +249,7 @@ test("malformed non-2xx and 429 bodies fall back cleanly", async () => {
           }),
         );
       }
+
       if (calls === 2) {
         return HttpClientResponse.fromWeb(
           request,
@@ -198,6 +259,7 @@ test("malformed non-2xx and 429 bodies fall back cleanly", async () => {
           }),
         );
       }
+
       return response(request, 200, user);
     }),
   );
@@ -206,16 +268,19 @@ test("malformed non-2xx and 429 bodies fall back cleanly", async () => {
     http,
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
-      const gatewayError = yield* rest.getCurrentUser().pipe(Effect.flip);
+      const gatewayError = yield* rest.users.getCurrent.pipe(Effect.flip);
       expect(gatewayError).toBeInstanceOf(DiscordApiError);
+
       if (gatewayError instanceof DiscordApiError) {
         expect(gatewayError.status).toBe(502);
         expect(gatewayError.body.message).toBe("Discord returned an unrecognized error response");
       }
+
       expect(calls).toBe(1);
 
       // Malformed 429 body still honors the Retry-After header and retries.
-      const retried = yield* rest.getCurrentUser().pipe(Effect.forkChild);
+      const retried = yield* rest.users.getCurrent.pipe(Effect.forkChild);
+
       for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
       expect(calls).toBe(2);
       yield* TestClock.adjust("99 millis");
@@ -229,9 +294,11 @@ test("malformed non-2xx and 429 bodies fall back cleanly", async () => {
 
 test("429 waits for the longer of header Retry-After and fractional JSON retry_after", async () => {
   let calls = 0;
+
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
       calls++;
+
       return calls === 1
         ? response(request, 429, { message: "limited", retry_after: 1.25 }, { "retry-after": "1" })
         : response(request, 200, user);
@@ -242,7 +309,8 @@ test("429 waits for the longer of header Retry-After and fractional JSON retry_a
     http,
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
-      const pending = yield* rest.getCurrentUser().pipe(Effect.forkChild);
+      const pending = yield* rest.users.getCurrent.pipe(Effect.forkChild);
+
       for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
       expect(calls).toBe(1);
       yield* TestClock.adjust("1249 millis");
@@ -256,9 +324,11 @@ test("429 waits for the longer of header Retry-After and fractional JSON retry_a
 
 test("transport failures and response decode errors stay distinct from DiscordApiError and do not retry", async () => {
   let calls = 0;
+
   const http = HttpClient.make((request) =>
     Effect.suspend(() => {
       calls++;
+
       if (calls === 1) {
         return Effect.fail(
           new HttpClientError.HttpClientError({
@@ -269,9 +339,11 @@ test("transport failures and response decode errors stay distinct from DiscordAp
           }),
         );
       }
+
       if (calls === 2) {
         return Effect.succeed(response(request, 200, { invalid: true }));
       }
+
       return Effect.succeed(response(request, 200, user));
     }),
   );
@@ -281,18 +353,18 @@ test("transport failures and response decode errors stay distinct from DiscordAp
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
 
-      const transportError = yield* rest.getCurrentUser().pipe(Effect.flip);
+      const transportError = yield* rest.users.getCurrent.pipe(Effect.flip);
       expect(HttpClientError.isHttpClientError(transportError)).toBe(true);
       expect(transportError).not.toBeInstanceOf(DiscordApiError);
       expect(calls).toBe(1);
 
-      const decodeError = yield* rest.getCurrentUser().pipe(Effect.flip);
+      const decodeError = yield* rest.users.getCurrent.pipe(Effect.flip);
       expect(decodeError).toBeInstanceOf(Schema.SchemaError);
       expect(decodeError).not.toBeInstanceOf(DiscordApiError);
       expect(calls).toBe(2);
 
       // Both failures freed their permits cleanly.
-      expect((yield* rest.getCurrentUser()).username).toBe("rate-limit-test");
+      expect((yield* rest.users.getCurrent).username).toBe("rate-limit-test");
       expect(calls).toBe(3);
     }),
   );
@@ -301,16 +373,20 @@ test("transport failures and response decode errors stay distinct from DiscordAp
 test("interruption while parsing a 429 body still observes headers and frees the permit", async () => {
   let calls = 0;
   const reading = await Effect.runPromise(Deferred.make<void>());
+
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
       calls++;
+
       if (calls === 1) {
         const stalledBody = new ReadableStream<Uint8Array>({
           pull() {
             Effect.runFork(Deferred.succeed(reading, undefined));
+
             return new Promise<void>(() => {});
           },
         });
+
         return HttpClientResponse.fromWeb(
           request,
           new Response(stalledBody, {
@@ -319,6 +395,7 @@ test("interruption while parsing a 429 body still observes headers and frees the
           }),
         );
       }
+
       return response(request, 200, user);
     }),
   );
@@ -327,12 +404,12 @@ test("interruption while parsing a 429 body still observes headers and frees the
     http,
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
-      const interrupted = yield* rest.getCurrentUser().pipe(Effect.forkChild);
+      const interrupted = yield* rest.users.getCurrent.pipe(Effect.forkChild);
       yield* Deferred.await(reading);
       yield* Fiber.interrupt(interrupted);
 
       // Permit was freed, and the 429 Retry-After header still throttles the next request.
-      const next = yield* rest.getCurrentUser().pipe(Effect.forkChild);
+      const next = yield* rest.users.getCurrent.pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       yield* TestClock.adjust("199 millis");
       expect(yield* Fiber.await(next).pipe(Effect.timeoutOption(0))).toEqual(Option.none());
@@ -346,9 +423,11 @@ test("interruption while parsing a 429 body still observes headers and frees the
 
 test("multiple REST consumers share the coordinator global 429 deadline", async () => {
   let calls = 0;
+
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
       calls++;
+
       return calls === 1
         ? response(request, 429, { message: "global limited", retry_after: 0.25, global: true })
         : response(request, 200, user);
@@ -359,20 +438,23 @@ test("multiple REST consumers share the coordinator global 429 deadline", async 
     http,
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
-      const firstConsumer = yield* rest.getCurrentUser().pipe(Effect.forkChild);
+      const firstConsumer = yield* rest.users.getCurrent.pipe(Effect.forkChild);
+
       for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
       expect(calls).toBe(1);
 
-      const secondConsumer = yield* rest.getCurrentUser().pipe(Effect.forkChild);
+      const secondConsumer = yield* rest.users.getCurrent.pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       yield* TestClock.adjust("249 millis");
       expect(calls).toBe(1);
 
       yield* TestClock.adjust("1 millis");
+
       const [firstUser, secondUser] = yield* Effect.all([
         Fiber.join(firstConsumer),
         Fiber.join(secondConsumer),
       ]);
+
       expect(firstUser.username).toBe("rate-limit-test");
       expect(secondUser.username).toBe("rate-limit-test");
       expect(calls).toBe(3);

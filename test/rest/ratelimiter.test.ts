@@ -1,17 +1,22 @@
 import { expect, test } from "bun:test";
-import { Deferred, Effect, Exit, Fiber, Option, Scope } from "effect";
+import { Deferred, Effect, Exit, Fiber, Option, Schema, Scope } from "effect";
 import { Headers } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { make, type Permit } from "@/rest/ratelimiter/coordinator";
+import {
+  InvalidRequestLimitError,
+  make,
+  makeWithInvalidRequestLimit,
+  type Permit,
+} from "@/rest/ratelimiter/coordinator";
 import { parseRateLimitHeaders } from "@/rest/ratelimiter/headers";
-import type { Route } from "@/rest/types";
+import { RateLimit, Route } from "@/rest/types";
 
 const route = (pattern: string, path = pattern): Route => ({
   _tag: pattern,
   path,
   pattern,
-  rateLimit: { kind: "Path", major: Option.none() },
+  rateLimit: { kind: "Path", major: Option.none(), global: true },
 });
 
 const headers = (input: Record<string, string> = {}) =>
@@ -19,11 +24,20 @@ const headers = (input: Record<string, string> = {}) =>
 
 const permit = (value: Option.Option<Permit>): Permit => {
   if (Option.isNone(value)) throw new Error("Expected a permit");
+
   return value.value;
 };
 
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope | TestClock.TestClock>) =>
   Effect.runPromise(Effect.provide(Effect.scoped(program), TestClock.layer()));
+
+test("invalid-request limit configuration fails with a typed error", async () => {
+  for (const limit of [0, 1.5, 10_000, Infinity]) {
+    const error = await run(makeWithInvalidRequestLimit(limit).pipe(Effect.flip));
+    expect(error).toBeInstanceOf(InvalidRequestLimitError);
+    expect(error.limit).toBe(limit);
+  }
+});
 
 test("same bucket waits FIFO and respects remaining count and reset", async () => {
   await run(
@@ -83,10 +97,12 @@ test("proactive global budget admits at most 50 requests per rolling second", as
   await run(
     Effect.gen(function* () {
       const coordinator = yield* make;
+
       for (let i = 0; i < 50; i++) {
         const current = permit(yield* coordinator.acquire("GET", route(`/global/${i}`)));
         yield* coordinator.release(current);
       }
+
       const next = yield* coordinator.acquire("GET", route("/global/next")).pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       yield* TestClock.adjust("999 millis");
@@ -271,11 +287,13 @@ test("cancellation removes a waiter and releases an acquired reservation", async
       yield* coordinator.release(first);
 
       const entered = yield* Deferred.make<void>();
+
       const active = yield* coordinator
         .withPermit("GET", r, () =>
           Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
         )
         .pipe(Effect.forkChild);
+
       yield* Deferred.await(entered);
       yield* Fiber.interrupt(active);
       yield* coordinator.release(permit(yield* coordinator.acquire("GET", r)));
@@ -291,6 +309,7 @@ test("withPermit can be interrupted while waiting behind an active permit", asyn
       const first = permit(yield* coordinator.acquire("GET", r));
 
       let executed = false;
+
       const waiting = yield* coordinator
         .withPermit("GET", r, () =>
           Effect.sync(() => {
@@ -298,6 +317,7 @@ test("withPermit can be interrupted while waiting behind an active permit", asyn
           }),
         )
         .pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
 
       const interrupted = yield* Fiber.interrupt(waiting).pipe(Effect.timeoutOption(0));
@@ -332,9 +352,11 @@ test("withPermit cancellation racing with permit admission does not leak or stal
 
       // Hold the bucket with A (remaining drops 2 -> 1), queue B via withPermit.
       const first = permit(yield* coordinator.acquire("GET", r));
+
       const waiting = yield* coordinator
         .withPermit("GET", r, () => Effect.never)
         .pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
 
       // Release A and immediately interrupt B without yielding between them so
@@ -358,10 +380,12 @@ test("cancelling waiters while the command queue is full does not deadlock", asy
 
       // Overfill the 1,024-capacity command queue before yielding to the actor.
       const waiters: Array<Fiber.Fiber<void>> = [];
+
       for (let i = 0; i < 1_050; i++) {
         const fiber = yield* coordinator
           .withPermit("GET", r, () => Effect.void)
           .pipe(Effect.forkChild);
+
         waiters.push(fiber);
       }
 
@@ -383,6 +407,7 @@ test("closing the coordinator scope wakes queued waiters and unblocks release/ob
 
       const first = permit(yield* coordinator.acquire("GET", blockedRoute));
       let waitingExecuted = false;
+
       const waiting = yield* coordinator
         .withPermit("GET", blockedRoute, () =>
           Effect.sync(() => {
@@ -393,6 +418,7 @@ test("closing the coordinator scope wakes queued waiters and unblocks release/ob
 
       const entered = yield* Deferred.make<void>();
       const finishActive = yield* Deferred.make<void>();
+
       const active = yield* coordinator
         .withPermit("GET", activeRoute, () =>
           Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(finishActive))),
@@ -418,6 +444,7 @@ test("closing the coordinator scope wakes queued waiters and unblocks release/ob
       const postAcquire = yield* Effect.exit(
         coordinator.withPermit("GET", blockedRoute, () => Effect.void),
       );
+
       expect(Exit.hasInterrupts(postAcquire)).toBe(true);
       yield* coordinator.observe(first, headers({ "x-ratelimit-remaining": "0" }), 200);
       yield* coordinator.release(first);
@@ -441,6 +468,7 @@ test("withPermit can be interrupted while waiting for admission", async () => {
         200,
       );
       let executed = false;
+
       const waiting = yield* coordinator
         .withPermit("GET", r, () =>
           Effect.sync(() => {
@@ -448,6 +476,7 @@ test("withPermit can be interrupted while waiting for admission", async () => {
           }),
         )
         .pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
       yield* Fiber.interrupt(waiting);
       expect(executed).toBe(false);
@@ -739,12 +768,16 @@ test("RateLimitKind.None still participates in the global budget and global 429s
   await run(
     Effect.gen(function* () {
       const coordinator = yield* make;
-      const unbucketed: Route = {
-        _tag: "Unbucketed",
-        path: "/gateway",
-        pattern: "/gateway",
-        rateLimit: { kind: "None", major: Option.none() },
-      };
+
+      const unbucketed = Route.make(
+        "Unbucketed",
+        Route.define({
+          params: Schema.Struct({}),
+          path: "/gateway",
+          rateLimit: RateLimit.none(),
+        }),
+        {},
+      );
 
       // Concurrent admissions succeed without per-bucket serialization.
       const concurrentA = permit(yield* coordinator.acquire("GET", unbucketed));
@@ -755,6 +788,7 @@ test("RateLimitKind.None still participates in the global budget and global 429s
       for (let i = 0; i < 48; i++) {
         yield* coordinator.release(permit(yield* coordinator.acquire("GET", unbucketed)));
       }
+
       const blockedByBudget = yield* coordinator.acquire("GET", unbucketed).pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       yield* TestClock.adjust("999 millis");
@@ -786,18 +820,26 @@ test("global-exempt routes bypass bot global blocks while preserving per-bucket 
   await run(
     Effect.gen(function* () {
       const coordinator = yield* make;
-      const exemptNone: Route = {
-        _tag: "InteractionCallback",
-        path: "/interactions/1/tok/callback",
-        pattern: "/interactions/{id}/{token}/callback",
-        rateLimit: { kind: "None", major: Option.none(), global: false },
-      };
-      const exemptWebhook: Route = {
-        _tag: "ExecuteWebhook",
-        path: "/webhooks/1/tok",
-        pattern: "/webhooks/{id}/{token}",
-        rateLimit: { kind: "Major", major: Option.some(["1", "tok"]), global: false },
-      };
+
+      const exemptNone = Route.make(
+        "InteractionCallback",
+        Route.define({
+          params: Schema.Struct({ id: Schema.String, token: Schema.String }),
+          path: "/interactions/{id}/{token}/callback",
+          rateLimit: RateLimit.withoutGlobal(RateLimit.none()),
+        }),
+        { id: "1", token: "tok" },
+      );
+
+      const exemptWebhook = Route.make(
+        "ExecuteWebhook",
+        Route.define({
+          params: Schema.Struct({ id: Schema.String, token: Schema.String }),
+          path: "/webhooks/{id}/{token}",
+          rateLimit: RateLimit.withoutGlobal(RateLimit.major("id", "token")),
+        }),
+        { id: "1", token: "tok" },
+      );
 
       // Trigger a bot-wide global 429.
       const botPermit = permit(yield* coordinator.acquire("GET", route("/users/@me")));
@@ -807,21 +849,89 @@ test("global-exempt routes bypass bot global blocks while preserving per-bucket 
         429,
       );
 
-      // Fully exempt route bypasses coordinator altogether.
+      // Fully exempt route receives no permit and is exempt from the bot global block.
       expect(yield* coordinator.acquire("POST", exemptNone)).toEqual(Option.none());
 
       // Global-exempt webhook route is admitted during the bot global 429,
       // while still enforcing its own per-webhook bucket.
       const webhookFirst = permit(yield* coordinator.acquire("POST", exemptWebhook));
+
       const webhookSecond = yield* coordinator
         .acquire("POST", exemptWebhook)
         .pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
       expect(yield* Fiber.await(webhookSecond).pipe(Effect.timeoutOption(0))).toEqual(
         Option.none(),
       );
       yield* coordinator.release(webhookFirst);
       yield* coordinator.release(permit(yield* Fiber.join(webhookSecond)));
+    }),
+  );
+});
+
+test("invalid responses block admissions across routes for a rolling ten-minute window", async () => {
+  await run(
+    Effect.gen(function* () {
+      const coordinator = yield* makeWithInvalidRequestLimit(2);
+
+      const exempt: Route = {
+        ...route("/exempt"),
+        rateLimit: { kind: "None", major: Option.none(), global: false },
+      };
+
+      yield* coordinator.recordInvalidResponse(headers(), 401);
+      yield* coordinator.recordInvalidResponse(headers({ "x-ratelimit-scope": "shared" }), 429);
+      yield* coordinator.recordInvalidResponse(headers(), 404);
+      yield* coordinator.release(permit(yield* coordinator.acquire("GET", route("/admitted"))));
+
+      yield* TestClock.adjust("100 millis");
+      yield* coordinator.recordInvalidResponse(headers(), 403);
+      const bucketed = yield* coordinator.acquire("GET", route("/bucketed")).pipe(Effect.forkChild);
+      const untracked = yield* coordinator.acquire("POST", exempt).pipe(Effect.forkChild);
+      let canceledRequestRan = false;
+
+      const canceled = yield* coordinator
+        .withPermit("GET", route("/canceled"), () =>
+          Effect.sync(() => {
+            canceledRequestRan = true;
+          }),
+        )
+        .pipe(Effect.forkChild);
+
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(canceled);
+
+      yield* TestClock.adjust("599899 millis");
+      expect(yield* Fiber.await(bucketed).pipe(Effect.timeoutOption(0))).toEqual(Option.none());
+      expect(yield* Fiber.await(untracked).pipe(Effect.timeoutOption(0))).toEqual(Option.none());
+
+      // An in-flight response reaches the guard while it is already blocking new admissions.
+      yield* coordinator.recordInvalidResponse(headers({ "x-ratelimit-scope": "user" }), 429);
+      yield* TestClock.adjust("100 millis");
+      expect(yield* Fiber.await(bucketed).pipe(Effect.timeoutOption(0))).toEqual(Option.none());
+      expect(yield* Fiber.await(untracked).pipe(Effect.timeoutOption(0))).toEqual(Option.none());
+
+      yield* TestClock.adjust("1 millis");
+      yield* coordinator.release(permit(yield* Fiber.join(bucketed)));
+      expect(yield* Fiber.join(untracked)).toEqual(Option.none());
+      expect(canceledRequestRan).toBe(false);
+    }),
+  );
+});
+
+test("coordinator shutdown interrupts admissions paused by invalid responses", async () => {
+  await run(
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const coordinator = yield* Scope.provide(scope)(makeWithInvalidRequestLimit(1));
+      yield* coordinator.recordInvalidResponse(headers(), 429);
+      const waiting = yield* coordinator.acquire("GET", route("/shutdown")).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      expect(yield* Fiber.await(waiting).pipe(Effect.timeoutOption(0))).toEqual(Option.none());
+
+      yield* Scope.close(scope, Exit.void);
+      expect(Exit.hasInterrupts(yield* Fiber.await(waiting))).toBe(true);
     }),
   );
 });

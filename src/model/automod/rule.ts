@@ -10,6 +10,7 @@ export const AutoModerationEventType = Schema.Enum({
   MessageSend: 1,
   MemberUpdate: 2,
 });
+
 export type AutoModerationEventType = typeof AutoModerationEventType.Type;
 
 // https://docs.discord.com/developers/resources/auto-moderation#auto-moderation-rule-object-trigger-types
@@ -21,6 +22,7 @@ export const AutoModerationTriggerType = Schema.Enum({
   MentionSpam: 5,
   MemberProfile: 6,
 });
+
 export type AutoModerationTriggerType = typeof AutoModerationTriggerType.Type;
 
 // https://docs.discord.com/developers/resources/auto-moderation#auto-moderation-rule-object-keyword-preset-types
@@ -29,6 +31,7 @@ export const KeywordPresetType = Schema.Enum({
   SexualContent: 2,
   Slurs: 3,
 });
+
 export type KeywordPresetType = typeof KeywordPresetType.Type;
 
 // https://docs.discord.com/developers/resources/auto-moderation#auto-moderation-action-object-action-types
@@ -38,6 +41,7 @@ export const AutoModerationActionType = Schema.Enum({
   Timeout: 3,
   BlockMemberInteraction: 4,
 });
+
 export type AutoModerationActionType = typeof AutoModerationActionType.Type;
 
 // https://docs.discord.com/developers/resources/auto-moderation#auto-moderation-action-object-action-metadata
@@ -52,6 +56,7 @@ export const AutoModerationActionMetadata = Schema.Struct({
     customMessage: "custom_message",
   }),
 );
+
 export type AutoModerationActionMetadata = typeof AutoModerationActionMetadata.Type;
 
 // https://docs.discord.com/developers/resources/auto-moderation#auto-moderation-action-object
@@ -59,6 +64,7 @@ export const AutoModerationAction = Schema.Struct({
   type: AutoModerationActionType,
   metadata: Schema.optionalKey(AutoModerationActionMetadata),
 });
+
 export type AutoModerationAction = typeof AutoModerationAction.Type;
 
 // https://docs.discord.com/developers/resources/auto-moderation#auto-moderation-rule-object-trigger-metadata
@@ -78,6 +84,7 @@ export const AutoModerationTriggerMetadata = Schema.Struct({
     mentionRaidProtectionEnabled: "mention_raid_protection_enabled",
   }),
 );
+
 export type AutoModerationTriggerMetadata = typeof AutoModerationTriggerMetadata.Type;
 
 // https://docs.discord.com/developers/resources/auto-moderation#auto-moderation-rule-object
@@ -104,6 +111,7 @@ export const AutoModerationRule = Schema.Struct({
     exemptChannels: "exempt_channels",
   }),
 );
+
 export type AutoModerationRule = typeof AutoModerationRule.Type;
 
 // Action execution (AUTO_MODERATION_ACTION_EXECUTION gateway payload) is

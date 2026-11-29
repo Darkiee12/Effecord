@@ -1,4 +1,4 @@
-import { Array as Arr, Match, Option, Schema } from "effect";
+import { Array as Arr, Data, Effect, Match, Option, Schema } from "effect";
 
 export const HttpMethod = Schema.Literals(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
@@ -22,30 +22,29 @@ export interface PathRateLimit {
   readonly global: boolean;
 }
 
-export interface MajorRateLimit<K extends string> {
+export interface MajorRateLimit<K = string> {
   readonly _tag: "Major";
   readonly keys: readonly [K, ...K[]];
   readonly global: boolean;
 }
 
-export type RateLimitRule<K extends string> = NoRateLimit | PathRateLimit | MajorRateLimit<K>;
+export type RateLimitRule<K = string> = NoRateLimit | PathRateLimit | MajorRateLimit<K>;
+
+interface RateLimitRuleDefinition extends Data.TaggedEnum.WithGenerics<1> {
+  readonly taggedEnum: RateLimitRule<this["A"]>;
+}
+
+const rateLimitRule = Data.taggedEnum<RateLimitRuleDefinition>();
 
 export const RateLimit = {
-  none: (options?: RateLimitOptions): NoRateLimit => ({
-    _tag: "None",
-    global: options?.global ?? true,
-  }),
+  none: (options?: RateLimitOptions): NoRateLimit =>
+    rateLimitRule.None({ global: options?.global ?? true }),
 
-  path: (options?: RateLimitOptions): PathRateLimit => ({
-    _tag: "Path",
-    global: options?.global ?? true,
-  }),
+  path: (options?: RateLimitOptions): PathRateLimit =>
+    rateLimitRule.Path({ global: options?.global ?? true }),
 
-  major: <const K extends string>(...keys: readonly [K, ...K[]]): MajorRateLimit<K> => ({
-    _tag: "Major",
-    keys,
-    global: true,
-  }),
+  major: <const K extends string>(...keys: readonly [K, ...K[]]): MajorRateLimit<K> =>
+    rateLimitRule.Major<K>({ keys, global: true }),
 
   withoutGlobal: <R extends RateLimitRule<string>>(rule: R): R => ({
     ...rule,
@@ -57,7 +56,7 @@ export type RouteParameter = string | number | bigint;
 
 export type RouteParameters = Readonly<Record<string, RouteParameter>>;
 
-type ParamsKeys<S extends Schema.Schema<RouteParameters>> = Extract<
+type ParamsKeys<S extends Schema.Codec<RouteParameters, RouteParameters>> = Extract<
   keyof Schema.Schema.Type<S>,
   string
 >;
@@ -76,14 +75,24 @@ type PathKeys<P extends string> = P extends `${string}{${infer K}}${infer Rest}`
  * Ensure all URL placeholders are present in the
  * decoded parameter schema.
  */
-type CheckedPath<S extends Schema.Schema<RouteParameters>, P extends string> =
+type CheckedPath<S extends Schema.Codec<RouteParameters, RouteParameters>, P extends string> =
   Exclude<PathKeys<P>, ParamsKeys<S>> extends never ? P : never;
 
-export interface RouteDefinition<T extends RouteParameters = RouteParameters> {
-  readonly params: Schema.Schema<T>;
+export interface RouteDefinition<
+  S extends Schema.Codec<RouteParameters, RouteParameters> = Schema.Codec<
+    RouteParameters,
+    RouteParameters
+  >,
+> {
+  readonly params: S;
   readonly path: string;
   readonly rateLimit: RateLimitRule<string>;
 }
+
+export type NamedRoute<
+  Name extends string = string,
+  D extends RouteDefinition = RouteDefinition,
+> = D & { readonly name: Name };
 
 type ParamsOf<D extends RouteDefinition> = Schema.Schema.Type<D["params"]>;
 
@@ -95,7 +104,7 @@ export interface Route<Name extends string = string> {
   readonly rateLimit: {
     readonly kind: RateLimitKind;
     readonly major: Option.Option<readonly string[]>;
-    readonly global?: boolean;
+    readonly global: boolean;
   };
 }
 
@@ -117,7 +126,7 @@ const renderPath = <T extends RouteParameters>(pattern: string, params: T): stri
  * - Rate-limit major keys exist in the path template.
  */
 const define = <
-  const S extends Schema.Schema<RouteParameters>,
+  const S extends Schema.Codec<RouteParameters, RouteParameters>,
   const P extends string,
 >(definition: {
   readonly params: S;
@@ -126,12 +135,25 @@ const define = <
 }) => definition;
 
 /**
- * Construct a resolved route from typed parameters.
+ * Declare a named route descriptor directly.
  */
-const make = <const Name extends string, const D extends RouteDefinition>(
+const named = <
+  const Name extends string,
+  const S extends Schema.Codec<RouteParameters, RouteParameters>,
+  const P extends string,
+>(
   name: Name,
-  definition: D,
-  params: NoInfer<ParamsOf<D>>,
+  definition: {
+    readonly params: S;
+    readonly path: P & CheckedPath<S, P>;
+    readonly rateLimit: RateLimitRule<NoInfer<PathKeys<P>>>;
+  },
+) => ({ ...definition, name });
+
+const buildRoute = <const Name extends string>(
+  name: Name,
+  definition: RouteDefinition,
+  values: RouteParameters,
 ): Route<Name> => {
   const rule = definition.rateLimit;
 
@@ -140,12 +162,12 @@ const make = <const Name extends string, const D extends RouteDefinition>(
 
     Path: () => Option.none<readonly string[]>(),
 
-    Major: ({ keys }) => Option.some(Arr.map(keys, (key) => String(params[key]))),
+    Major: ({ keys }) => Option.some(Arr.map(keys, (key) => String(values[key]))),
   });
 
   return {
     _tag: name,
-    path: renderPath(definition.path, params),
+    path: renderPath(definition.path, values),
     pattern: definition.path,
 
     rateLimit: {
@@ -157,31 +179,28 @@ const make = <const Name extends string, const D extends RouteDefinition>(
 };
 
 /**
- * Create a typed registry of routes.
- *
- * Each route name retains its own parameter schema.
+ * Construct a resolved route from typed parameters.
  */
-const defineAll = <const D extends Readonly<Record<string, RouteDefinition>>>(definitions: D) => {
-  const registry = Object.freeze(definitions);
+const make = <const Name extends string, const D extends RouteDefinition>(
+  name: Name,
+  definition: D,
+  params: NoInfer<ParamsOf<D>>,
+): Route<Name> => buildRoute(name, definition, params);
 
-  return {
-    make<const Name extends Extract<keyof D, string>>(
-      name: Name,
-      params: NoInfer<ParamsOf<D[Name]>>,
-    ): Route<Name> {
-      const definition = registry[name];
-
-      if (definition === undefined) {
-        throw new Error(`Unknown route: ${name}`);
-      }
-
-      return make(name, definition, params);
-    },
-  };
-};
+/**
+ * Validate and encode route parameters, then construct a resolved route.
+ */
+const buildEffect = <const Name extends string, const D extends NamedRoute<Name>>(
+  route: D,
+  params: NoInfer<ParamsOf<D>>,
+): Effect.Effect<Route<Name>, Schema.SchemaError> =>
+  Schema.encodeEffect(route.params)(params).pipe(
+    Effect.map((encoded) => buildRoute(route.name, route, encoded)),
+  );
 
 export const Route = {
   define,
+  named,
   make,
-  defineAll,
+  buildEffect,
 };

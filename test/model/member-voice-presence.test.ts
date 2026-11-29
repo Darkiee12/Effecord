@@ -85,6 +85,7 @@ describe("guild member model", () => {
       nick: null,
       premium_since: null,
     });
+
     expect(Object.hasOwn(nulled, "nick")).toBe(true);
     expect(nulled.nick).toBeNull();
     expect(Schema.encodeSync(GuildMember)(nulled)).toEqual({
@@ -179,6 +180,7 @@ describe("voice state model", () => {
       self_video: false,
       suppress: false,
     };
+
     const state = Schema.decodeSync(VoiceState)(wire);
     expect(Object.hasOwn(state, "guildId")).toBe(false);
     expect(Object.hasOwn(state, "member")).toBe(false);
@@ -196,6 +198,7 @@ describe("voice state model", () => {
       self_video: false,
       suppress: false,
     });
+
     expect(Object.hasOwn(omitted, "channelId")).toBe(false);
   });
 
@@ -207,6 +210,7 @@ describe("voice state model", () => {
       deprecated: false,
       custom: false,
     };
+
     const region = Schema.decodeSync(VoiceRegion)(wire);
     expect(region.id === "us-west").toBe(true);
     expect(Schema.encodeSync(VoiceRegion)(region)).toEqual(wire);
@@ -277,11 +281,13 @@ describe("presence model", () => {
     for (const status of ["online", "idle", "dnd", "invisible", "offline"] as const) {
       expect(Schema.decodeSync(Presence)({ ...examplePresence, status }).status).toBe(status);
     }
+
     const multi = Schema.decodeSync(ClientStatus)({
       desktop: "idle",
       mobile: "dnd",
       web: "online",
     });
+
     expect(multi).toEqual({ desktop: "idle", mobile: "dnd", web: "online" });
     expect(Schema.decodeSync(ClientStatus)({})).toEqual({});
     expect(() =>
@@ -292,10 +298,12 @@ describe("presence model", () => {
 
   test("accepts a partial presence user with only an id", () => {
     const { guild_id: _absent, ...noGuild } = examplePresence;
+
     const presence = Schema.decodeSync(Presence)({
       ...noGuild,
       user: { id: "80351110224678912" },
     });
+
     expect(presence.user.id.toString()).toBe("80351110224678912");
     expect(Object.hasOwn(presence.user, "username")).toBe(false);
     expect(Object.hasOwn(presence, "guildId")).toBe(false);
@@ -306,7 +314,9 @@ describe("presence model", () => {
       const activity = Schema.decodeSync(Activity)({ name: "x", type, created_at: 1 });
       expect(activity.type).toBe(type);
     }
+
     expect(ActivityType.enums.Competing).toBe(5);
+
     for (const type of [6, -1, "1", null]) {
       expect(() =>
         Schema.decodeUnknownSync(Activity)({ name: "x", type, created_at: 1 }),
@@ -322,6 +332,7 @@ describe("presence model", () => {
       state: "I am cool",
       emoji: { name: "😀", id: null, animated: false },
     } as const;
+
     const decoded = Schema.decodeSync(Activity)(custom);
     expect(decoded.emoji?.name).toBe("😀");
     expect(Schema.encodeSync(Activity)(decoded)).toEqual(custom);
@@ -334,6 +345,7 @@ describe("presence model", () => {
       details: "24H RL Stream for Charity",
       state: "Rocket League",
     } as const;
+
     expect(Schema.encodeSync(Activity)(Schema.decodeSync(Activity)(stream))).toEqual(stream);
   });
 
@@ -344,6 +356,7 @@ describe("presence model", () => {
       created_at: 1,
       flags: 4099,
     });
+
     expect(activity.flags).toBeInstanceOf(ActivityBitSet);
     expect(activity.flags?.bits).toBe(4099n);
     expect(activity.flags?.has("Instance")).toBe(true);
@@ -359,7 +372,7 @@ describe("presence model", () => {
       }),
     ).toThrow();
     expect(() =>
-      Schema.decodeUnknownSync(Activity)({
+      Schema.decodeSync(Activity)({
         name: "x",
         type: 0,
         created_at: 1,

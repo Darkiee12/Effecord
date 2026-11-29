@@ -9,6 +9,7 @@ export const ReactionCountDetails = Schema.Struct({
   burst: Schema.Int,
   normal: Schema.Int,
 });
+
 export type ReactionCountDetails = typeof ReactionCountDetails.Type;
 
 export const Reaction = Schema.Struct({
@@ -25,4 +26,5 @@ export const Reaction = Schema.Struct({
     burstColors: "burst_colors",
   }),
 );
+
 export type Reaction = typeof Reaction.Type;

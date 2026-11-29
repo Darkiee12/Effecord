@@ -8,6 +8,7 @@ import { ScheduledEventId } from "./id";
 export const ScheduledEventPrivacyLevel = Schema.Enum({
   GuildOnly: 2,
 });
+
 export type ScheduledEventPrivacyLevel = typeof ScheduledEventPrivacyLevel.Type;
 
 // https://docs.discord.com/developers/resources/guild-scheduled-event#guild-scheduled-event-object-guild-scheduled-event-entity-types
@@ -16,6 +17,7 @@ export const ScheduledEventEntityType = Schema.Enum({
   Voice: 2,
   External: 3,
 });
+
 export type ScheduledEventEntityType = typeof ScheduledEventEntityType.Type;
 
 // https://docs.discord.com/developers/resources/guild-scheduled-event#guild-scheduled-event-object-guild-scheduled-event-status
@@ -25,12 +27,14 @@ export const ScheduledEventStatus = Schema.Enum({
   Completed: 3,
   Canceled: 4,
 });
+
 export type ScheduledEventStatus = typeof ScheduledEventStatus.Type;
 
 // https://docs.discord.com/developers/resources/guild-scheduled-event#guild-scheduled-event-object-guild-scheduled-event-entity-metadata
 export const ScheduledEventEntityMetadata = Schema.Struct({
   location: Schema.optionalKey(Schema.String),
 });
+
 export type ScheduledEventEntityMetadata = typeof ScheduledEventEntityMetadata.Type;
 
 // https://docs.discord.com/developers/resources/guild-scheduled-event#guild-scheduled-event-recurrence-rule-object-guild-scheduled-event-recurrence-rule-frequency
@@ -40,6 +44,7 @@ export const RecurrenceFrequency = Schema.Enum({
   Weekly: 2,
   Daily: 3,
 });
+
 export type RecurrenceFrequency = typeof RecurrenceFrequency.Type;
 
 export const RecurrenceWeekday = Schema.Enum({
@@ -51,6 +56,7 @@ export const RecurrenceWeekday = Schema.Enum({
   Saturday: 5,
   Sunday: 6,
 });
+
 export type RecurrenceWeekday = typeof RecurrenceWeekday.Type;
 
 export const RecurrenceMonth = Schema.Enum({
@@ -67,12 +73,14 @@ export const RecurrenceMonth = Schema.Enum({
   November: 11,
   December: 12,
 });
+
 export type RecurrenceMonth = typeof RecurrenceMonth.Type;
 
 export const RecurrenceNWeekday = Schema.Struct({
   n: Schema.Int,
   day: RecurrenceWeekday,
 });
+
 export type RecurrenceNWeekday = typeof RecurrenceNWeekday.Type;
 
 // https://docs.discord.com/developers/resources/guild-scheduled-event#guild-scheduled-event-recurrence-rule-object
@@ -98,6 +106,7 @@ export const RecurrenceRule = Schema.Struct({
     byYearDay: "by_year_day",
   }),
 );
+
 export type RecurrenceRule = typeof RecurrenceRule.Type;
 
 // Minimal creator partial: full user objects are owned by the user module;
@@ -108,6 +117,7 @@ export const ScheduledEventCreator = Schema.Struct({
   discriminator: Schema.optionalKey(Schema.String),
   avatar: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
+
 export type ScheduledEventCreator = typeof ScheduledEventCreator.Type;
 
 // https://docs.discord.com/developers/resources/guild-scheduled-event#guild-scheduled-event-object
@@ -147,4 +157,5 @@ export const GuildScheduledEvent = Schema.Struct({
     recurrenceRule: "recurrence_rule",
   }),
 );
+
 export type GuildScheduledEvent = typeof GuildScheduledEvent.Type;

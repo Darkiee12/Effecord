@@ -14,6 +14,7 @@ export const EmbedType = Schema.Enum({
   PollResult: "poll_result",
   Components: "components",
 });
+
 export type EmbedType = typeof EmbedType.Type;
 
 // https://docs.discord.com/developers/resources/message#embed-object-embed-flags
@@ -29,10 +30,12 @@ export type EmbedFlag = HashMap.HashMap.Key<typeof EmbedFlag>;
 const embed = BitSet.make("EmbedBitSet", EmbedFlag);
 
 export const EmbedBitSet = embed.BitSet;
+
 export type EmbedBitSet = InstanceType<typeof EmbedBitSet>;
 
 // Embed flags travel as JSON numbers on the wire.
 export const EmbedFlags = embed.fromNumber;
+
 export type EmbedFlags = typeof EmbedFlags.Type;
 
 // https://docs.discord.com/developers/resources/message#embed-object-embed-media-flags
@@ -43,9 +46,11 @@ export type EmbedMediaFlag = HashMap.HashMap.Key<typeof EmbedMediaFlag>;
 const embedMedia = BitSet.make("EmbedMediaBitSet", EmbedMediaFlag);
 
 export const EmbedMediaBitSet = embedMedia.BitSet;
+
 export type EmbedMediaBitSet = InstanceType<typeof EmbedMediaBitSet>;
 
 export const EmbedMediaFlags = embedMedia.fromNumber;
+
 export type EmbedMediaFlags = typeof EmbedMediaFlags.Type;
 
 // https://docs.discord.com/developers/resources/message#embed-object-embed-author-structure
@@ -60,6 +65,7 @@ export const EmbedAuthor = Schema.Struct({
     proxyIconUrl: "proxy_icon_url",
   }),
 );
+
 export type EmbedAuthor = typeof EmbedAuthor.Type;
 
 // https://docs.discord.com/developers/resources/message#embed-object-embed-footer-structure
@@ -73,6 +79,7 @@ export const EmbedFooter = Schema.Struct({
     proxyIconUrl: "proxy_icon_url",
   }),
 );
+
 export type EmbedFooter = typeof EmbedFooter.Type;
 
 const embedImageFields = {
@@ -98,12 +105,14 @@ export const EmbedImage = Schema.Struct({
   url: Schema.String,
   ...embedImageFields,
 }).pipe(Schema.encodeKeys(embedImageKeys));
+
 export type EmbedImage = typeof EmbedImage.Type;
 
 export const EmbedThumbnail = Schema.Struct({
   url: Schema.String,
   ...embedImageFields,
 }).pipe(Schema.encodeKeys(embedImageKeys));
+
 export type EmbedThumbnail = typeof EmbedThumbnail.Type;
 
 // https://docs.discord.com/developers/resources/message#embed-object-embed-video-structure
@@ -112,6 +121,7 @@ export const EmbedVideo = Schema.Struct({
   url: Schema.optionalKey(Schema.String),
   ...embedImageFields,
 }).pipe(Schema.encodeKeys(embedImageKeys));
+
 export type EmbedVideo = typeof EmbedVideo.Type;
 
 // https://docs.discord.com/developers/resources/message#embed-object-embed-provider-structure
@@ -119,6 +129,7 @@ export const EmbedProvider = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   url: Schema.optionalKey(Schema.String),
 });
+
 export type EmbedProvider = typeof EmbedProvider.Type;
 
 // https://docs.discord.com/developers/resources/message#embed-object-embed-field-structure
@@ -127,6 +138,7 @@ export const EmbedField = Schema.Struct({
   value: Schema.String,
   inline: Schema.optionalKey(Schema.Boolean),
 });
+
 export type EmbedField = typeof EmbedField.Type;
 
 // https://docs.discord.com/developers/resources/message#embed-object-embed-structure
@@ -150,4 +162,5 @@ export const Embed = Schema.Struct({
   components: Schema.optionalKey(Schema.Array(Schema.Unknown)),
   flags: Schema.optionalKey(EmbedFlags),
 });
+
 export type Embed = typeof Embed.Type;

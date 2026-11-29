@@ -19,4 +19,5 @@ export const MessageApplication = Schema.Struct({
     coverImage: "cover_image",
   }),
 );
+
 export type MessageApplication = typeof MessageApplication.Type;

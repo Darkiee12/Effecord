@@ -33,4 +33,5 @@ export const ThreadMember = Schema.Struct({
     joinTimestamp: "join_timestamp",
   }),
 );
+
 export type ThreadMember = typeof ThreadMember.Type;

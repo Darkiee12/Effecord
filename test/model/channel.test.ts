@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { MessageId } from "@/model/channel/message";
 import {
   Channel,
@@ -23,6 +23,7 @@ const rejectedCalls = (name: KnownChannelName) => {
   // @ts-expect-error A union of names would lose the tag/type correlation.
   known(name);
 };
+
 void rejectedCalls;
 
 describe("channel type safety", () => {
@@ -45,7 +46,8 @@ describe("channel type safety", () => {
     >().toEqualTypeOf<MessageId>();
 
     const channel = Schema.decodeSync(KnownChannel)({ id: "1", type: 1 });
-    if (channel._tag === "DM") {
+
+    if (Predicate.isTagged(channel, "DM")) {
       expectTypeOf(channel.type).toEqualTypeOf<1>();
       expect(channel.type).toBe(1);
     } else {
@@ -82,15 +84,22 @@ describe("channel type safety", () => {
       last_message_id: "3",
       rate_limit_per_user: 5,
     } as const;
+
     const channel = Schema.decodeSync(GuildTextChannel)(wire);
     expect(channel).toMatchObject({ guildId: 2n, lastMessageId: 3n, rateLimitPerUser: 5 });
     expect(Schema.encodeSync(GuildTextChannel)(channel)).toEqual(wire);
   });
 
   test("does not reinterpret malformed known channels as unknown", () => {
-    const malformed: unknown = { id: "1", type: 0, topic: 42 };
-    const mismatched: unknown = { id: "1", type: 0, _tag: "DM" };
-    expect(() => Schema.decodeUnknownSync(Channel)(malformed)).toThrow();
+    const malformed = { id: "1", type: 0, topic: 42 };
+
+    const mismatched = Object.fromEntries([
+      ["id", "1"],
+      ["type", 0],
+      ["_tag", "DM"],
+    ]);
+
+    expect(() => Schema.decodeSync(Channel)(malformed)).toThrow();
     expect(() => Schema.decodeUnknownSync(Channel)(mismatched)).toThrow();
   });
 
@@ -100,6 +109,7 @@ describe("channel type safety", () => {
     expect(channel._tag).toBe("Unknown");
     expect(Schema.encodeSync(Channel)(channel)).toEqual(wire);
     expect(Schema.is(UnknownChannelType)(99)).toBe(true);
+
     for (const type of [0, 16, 99.5, "99", NaN, Infinity]) {
       expect(Schema.is(UnknownChannelType)(type)).toBe(false);
     }

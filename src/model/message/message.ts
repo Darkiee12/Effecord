@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import * as Snowflake from "@/model/snowflake";
 import { ApplicationId } from "@/model/application";
 import { ChannelId } from "@/model/channel/channel";
@@ -7,6 +7,9 @@ import { Reaction } from "@/model/reaction";
 import { Sticker, StickerItem } from "@/model/sticker";
 import { RoleId } from "@/model/role/id";
 import { User, UserId } from "@/model/user";
+import { GuildId } from "@/model/guild/id";
+import { GatewayPartialMember } from "@/model/guild/member";
+import { ChannelType } from "@/model/channel/type";
 import { Attachment } from "./attachment";
 import { MessageApplication } from "./application";
 import { Embed } from "./embed";
@@ -33,6 +36,7 @@ export const RoleSubscriptionData = Schema.Struct({
     isRenewal: "is_renewal",
   }),
 );
+
 export type RoleSubscriptionData = typeof RoleSubscriptionData.Type;
 
 // https://docs.discord.com/developers/resources/message#message-call-object-structure
@@ -44,6 +48,7 @@ export const MessageCall = Schema.Struct({
     endedTimestamp: "ended_timestamp",
   }),
 );
+
 export type MessageCall = typeof MessageCall.Type;
 
 // https://docs.discord.com/developers/resources/message#shared-client-theme-object-structure
@@ -54,6 +59,7 @@ export const SharedClientBaseTheme = Schema.Enum({
   Darker: 3,
   Midnight: 4,
 });
+
 export type SharedClientBaseTheme = typeof SharedClientBaseTheme.Type;
 
 export const SharedClientTheme = Schema.Struct({
@@ -68,6 +74,7 @@ export const SharedClientTheme = Schema.Struct({
     baseTheme: "base_theme",
   }),
 );
+
 export type SharedClientTheme = typeof SharedClientTheme.Type;
 
 // https://docs.discord.com/developers/resources/message#message-object
@@ -157,7 +164,9 @@ const MessageBase = Schema.Struct(messageBaseFields).pipe(
     sharedClientTheme: "shared_client_theme",
   }),
 );
+
 type MessageBase = typeof MessageBase.Type;
+
 type MessageBaseEncoded = typeof MessageBase.Encoded;
 
 // `referenced_message` is a genuine recursive object: absent when the backend
@@ -170,9 +179,36 @@ export interface MessageEncoded extends MessageBaseEncoded {
   readonly referenced_message?: MessageEncoded | null;
 }
 
-export const Message: Schema.Codec<Message, MessageEncoded> = Schema.Struct({
+const messageFields = {
   ...messageBaseFields,
   referencedMessage: Schema.optionalKey(
     Schema.NullOr(Schema.suspend((): Schema.Codec<Message, MessageEncoded> => Message)),
   ),
-}).pipe(Schema.encodeKeys(messageKeys));
+};
+
+export const Message: Schema.Codec<Message, MessageEncoded> = Schema.Struct(messageFields).pipe(
+  Schema.encodeKeys(messageKeys),
+);
+
+const gatewayMessageFields = {
+  guildId: Schema.optionalKey(GuildId),
+  member: Schema.optionalKey(GatewayPartialMember),
+  channelType: Schema.optionalKey(ChannelType),
+};
+
+const gatewayMessageKeys = {
+  ...messageKeys,
+  guildId: "guild_id",
+  channelType: "channel_type",
+} as const;
+
+export const GatewayMessage = Schema.Struct({ ...messageFields, ...gatewayMessageFields }).pipe(
+  Schema.encodeKeys(gatewayMessageKeys),
+);
+
+export const GatewayMessagePatch = Schema.Struct({
+  ...Struct.map(messageFields, Schema.optionalKey),
+  ...gatewayMessageFields,
+  id: MessageId,
+  channelId: ChannelId,
+}).pipe(Schema.encodeKeys(gatewayMessageKeys));

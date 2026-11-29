@@ -1,9 +1,9 @@
-// oxlint-disable effecttsgo/unstable-api-usage
 import { Duration, Option, Schema } from "effect";
 import { Headers } from "effect/http";
 import { decodeInteger, decodeNumber } from "@/util/num";
 
 export const RateLimitScope = Schema.Literals(["user", "global", "shared"]);
+
 export type RateLimitScope = typeof RateLimitScope.Type;
 
 export interface RateLimitHeaders {

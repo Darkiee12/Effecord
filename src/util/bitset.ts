@@ -13,6 +13,7 @@ export const make = <Name extends string>(
   }) {
     has(flag: Name): boolean {
       const bit = mask(flag);
+
       return (this.bits & bit) === bit;
     }
 

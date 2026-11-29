@@ -4,9 +4,11 @@ import { UserFlags } from "./flags";
 import { PremiumType } from "./premium-type";
 
 export const UserId = Snowflake.fromString.pipe(Schema.brand("UserId"));
+
 export type UserId = typeof UserId.Type;
 
 export const SkuId = Snowflake.fromString.pipe(Schema.brand("SkuId"));
+
 export type SkuId = typeof SkuId.Type;
 
 export const AvatarDecorationData = Schema.Struct({
@@ -17,6 +19,7 @@ export const AvatarDecorationData = Schema.Struct({
     skuId: "sku_id",
   }),
 );
+
 export type AvatarDecorationData = typeof AvatarDecorationData.Type;
 
 export const NameplateColor = Schema.Literals([
@@ -32,6 +35,7 @@ export const NameplateColor = Schema.Literals([
   "lemon",
   "white",
 ]);
+
 export type NameplateColor = typeof NameplateColor.Type;
 
 export const Nameplate = Schema.Struct({
@@ -44,11 +48,13 @@ export const Nameplate = Schema.Struct({
     skuId: "sku_id",
   }),
 );
+
 export type Nameplate = typeof Nameplate.Type;
 
 export const Collectibles = Schema.Struct({
   nameplate: Schema.optionalKey(Nameplate),
 });
+
 export type Collectibles = typeof Collectibles.Type;
 
 export const PrimaryGuild = Schema.Struct({
@@ -62,6 +68,7 @@ export const PrimaryGuild = Schema.Struct({
     identityEnabled: "identity_enabled",
   }),
 );
+
 export type PrimaryGuild = typeof PrimaryGuild.Type;
 
 export const User = Schema.Struct({
@@ -95,4 +102,5 @@ export const User = Schema.Struct({
     primaryGuild: "primary_guild",
   }),
 );
+
 export type User = typeof User.Type;

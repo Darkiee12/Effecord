@@ -1,9 +1,10 @@
+import { Predicate } from "effect";
+
 import {
   PrivateChannelTags,
   type GatewayChannel,
   type GuildChannel,
   type KnownChannel,
-  type PrivateChannel,
 } from "./channel";
 
 type ChannelTag = KnownChannel["_tag"];
@@ -24,7 +25,7 @@ const makeGuard = <const Tags extends ReadonlyArray<ChannelTag>>(tags: Tags) => 
 // Channel identity
 
 export const isKnownChannel = (channel: GatewayChannel): channel is KnownChannel =>
-  channel._tag !== "Unknown" && channel._tag !== "Obfuscated";
+  !Predicate.isTagged(channel, "Unknown") && !Predicate.isTagged(channel, "Obfuscated");
 
 export const isPrivateChannel = makeGuard(PrivateChannelTags);
 

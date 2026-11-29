@@ -1,16 +1,18 @@
 import { Schema } from "effect";
-import { GuildId } from "@/model/guild/id";
+import { GuildId } from "./id";
 import { ChannelId } from "@/model/channel/channel";
 import { RoleId } from "@/model/role/id";
 import { EmojiId } from "@/model/emoji/id";
 import * as Snowflake from "@/model/snowflake";
 
 export const OnboardingPromptId = Snowflake.fromString.pipe(Schema.brand("OnboardingPromptId"));
+
 export type OnboardingPromptId = typeof OnboardingPromptId.Type;
 
 export const OnboardingPromptOptionId = Snowflake.fromString.pipe(
   Schema.brand("OnboardingPromptOptionId"),
 );
+
 export type OnboardingPromptOptionId = typeof OnboardingPromptOptionId.Type;
 
 // https://docs.discord.com/developers/resources/guild#guild-onboarding-object-onboarding-mode
@@ -18,6 +20,7 @@ export const OnboardingMode = Schema.Enum({
   OnboardingDefault: 0,
   OnboardingAdvanced: 1,
 });
+
 export type OnboardingMode = typeof OnboardingMode.Type;
 
 // https://docs.discord.com/developers/resources/guild#guild-onboarding-object-prompt-types
@@ -25,6 +28,7 @@ export const OnboardingPromptType = Schema.Enum({
   MultipleChoice: 0,
   Dropdown: 1,
 });
+
 export type OnboardingPromptType = typeof OnboardingPromptType.Type;
 
 // Read shape of a prompt option emoji (`{id, name, animated}`).
@@ -33,6 +37,7 @@ export const OnboardingPromptEmoji = Schema.Struct({
   name: Schema.String,
   animated: Schema.Boolean,
 });
+
 export type OnboardingPromptEmoji = typeof OnboardingPromptEmoji.Type;
 
 // https://docs.discord.com/developers/resources/guild#guild-onboarding-object-prompt-option-structure
@@ -57,6 +62,7 @@ export const OnboardingPromptOption = Schema.Struct({
     emojiAnimated: "emoji_animated",
   }),
 );
+
 export type OnboardingPromptOption = typeof OnboardingPromptOption.Type;
 
 // https://docs.discord.com/developers/resources/guild#guild-onboarding-object-onboarding-prompt-structure
@@ -74,6 +80,7 @@ export const OnboardingPrompt = Schema.Struct({
     inOnboarding: "in_onboarding",
   }),
 );
+
 export type OnboardingPrompt = typeof OnboardingPrompt.Type;
 
 // https://docs.discord.com/developers/resources/guild#guild-onboarding-object
@@ -89,4 +96,5 @@ export const GuildOnboarding = Schema.Struct({
     defaultChannelIds: "default_channel_ids",
   }),
 );
+
 export type GuildOnboarding = typeof GuildOnboarding.Type;

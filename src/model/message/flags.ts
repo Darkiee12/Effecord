@@ -24,8 +24,10 @@ export type MessageFlag = HashMap.HashMap.Key<typeof MessageFlag>;
 const message = BitSet.make("MessageBitSet", MessageFlag);
 
 export const MessageBitSet = message.BitSet;
+
 export type MessageBitSet = InstanceType<typeof MessageBitSet>;
 
 // Message flags travel as JSON numbers on the wire.
 export const MessageFlags = message.fromNumber;
+
 export type MessageFlags = typeof MessageFlags.Type;

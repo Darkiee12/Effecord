@@ -15,7 +15,9 @@ export type SystemChannelFlag = HashMap.HashMap.Key<typeof SystemChannelFlag>;
 const systemChannel = BitSet.make("SystemChannelBitSet", SystemChannelFlag);
 
 export const SystemChannelBitSet = systemChannel.BitSet;
+
 export type SystemChannelBitSet = InstanceType<typeof SystemChannelBitSet>;
 
 export const SystemChannelFlags = systemChannel.fromNumber;
+
 export type SystemChannelFlags = typeof SystemChannelFlags.Type;

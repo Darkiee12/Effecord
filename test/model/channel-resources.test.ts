@@ -38,6 +38,7 @@ type ExpectedForumTagWire = {
 const typeProofs = (emojiId: EmojiId, tagId: ForumTagId) => {
   const custom: DefaultReactionEmoji = { emojiId, emojiName: null };
   const unicode: DefaultReactionEmoji = { emojiId: null, emojiName: "🔥" };
+
   const customTag: ForumTag = {
     id: tagId,
     name: "News",
@@ -45,6 +46,7 @@ const typeProofs = (emojiId: EmojiId, tagId: ForumTagId) => {
     emojiId,
     emojiName: null,
   };
+
   const unicodeTag: ForumTag = {
     id: tagId,
     name: "News",
@@ -52,6 +54,7 @@ const typeProofs = (emojiId: EmojiId, tagId: ForumTagId) => {
     emojiId: null,
     emojiName: "🔥",
   };
+
   const noTagEmoji: ForumTag = {
     id: tagId,
     name: "News",
@@ -59,6 +62,7 @@ const typeProofs = (emojiId: EmojiId, tagId: ForumTagId) => {
     emojiId: null,
     emojiName: null,
   };
+
   const wireTag: typeof ForumTag.Encoded = {
     id: "123",
     name: "News",
@@ -66,6 +70,7 @@ const typeProofs = (emojiId: EmojiId, tagId: ForumTagId) => {
     emoji_id: "456",
     emoji_name: null,
   };
+
   // @ts-expect-error A reaction cannot contain both a custom and Unicode emoji.
   const both: DefaultReactionEmoji = { emojiId, emojiName: "🔥" };
   // @ts-expect-error A reaction cannot contain neither emoji.
@@ -96,6 +101,7 @@ const typeProofs = (emojiId: EmojiId, tagId: ForumTagId) => {
     invalidVideoQuality,
   ];
 };
+
 void typeProofs;
 
 describe("thread resource models", () => {
@@ -108,6 +114,7 @@ describe("thread resource models", () => {
       invitable: true,
       create_timestamp: null,
     };
+
     const metadata = Schema.decodeSync(ThreadMetadata)(wire);
     expect(metadata.autoArchiveDuration).toBe(1440);
     expect(DateTime.toEpochMillis(metadata.archiveTimestamp)).toBe(1704164645000);
@@ -126,6 +133,7 @@ describe("thread resource models", () => {
       archive_timestamp: "2024-01-02T03:04:05.000Z",
       locked: false,
     };
+
     expect(Schema.encodeSync(ThreadMetadata)(Schema.decodeSync(ThreadMetadata)(wire))).toEqual(
       wire,
     );
@@ -145,6 +153,7 @@ describe("thread resource models", () => {
       join_timestamp: "2024-01-02T03:04:05.000Z",
       flags: 3,
     };
+
     const member = Schema.decodeSync(ThreadMember)(wire);
     expect(member.id?.toString()).toBe("123");
     expect(member.userId?.toString()).toBe("456");
@@ -176,6 +185,7 @@ describe("forum resource models", () => {
       expect(tag.id.toString()).toBe("123");
       expect(Schema.encodeSync(ForumTag)(tag)).toEqual(wire);
     }
+
     expectTypeOf<ForumTag["id"]>().toEqualTypeOf<ForumTagId>();
     expectTypeOf<ForumTag["emojiId"]>().toEqualTypeOf<EmojiId | null>();
     expectTypeOf<ForumTag["emojiName"]>().toEqualTypeOf<string | null>();
@@ -201,6 +211,7 @@ describe("forum resource models", () => {
         Schema.encodeSync(DefaultReactionEmoji)(Schema.decodeSync(DefaultReactionEmoji)(wire)),
       ).toEqual(wire);
     }
+
     for (const wire of [
       { emoji_id: null, emoji_name: null },
       { emoji_id: "456", emoji_name: "🔥" },
@@ -208,6 +219,7 @@ describe("forum resource models", () => {
     ]) {
       expect(() => Schema.decodeUnknownSync(DefaultReactionEmoji)(wire)).toThrow();
     }
+
     expectTypeOf<DefaultReactionEmoji>().toEqualTypeOf<ExpectedReaction>();
     expectTypeOf<typeof DefaultReactionEmoji.Encoded>().toEqualTypeOf<ExpectedReactionWire>();
     expectTypeOf<ForumTag>().toExtend<
@@ -242,6 +254,7 @@ describe("forum resource models", () => {
       for (const value of values) {
         expect(Schema.encodeSync(schema)(Schema.decodeSync(schema)(value))).toBe(value);
       }
+
       for (const value of [-1, 1.5, "1", null, 3]) {
         expect(() => Schema.decodeUnknownSync(schema)(value)).toThrow();
       }

@@ -13,4 +13,5 @@ export const IncidentsData = Schema.Struct({
     raidDetectedAt: "raid_detected_at",
   }),
 );
+
 export type IncidentsData = typeof IncidentsData.Type;

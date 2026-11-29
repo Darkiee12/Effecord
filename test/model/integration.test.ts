@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { Channel, ChannelId, ThreadMetadata } from "@/model/channel";
 import { ChannelId as ChannelIdLeaf } from "@/model/channel/id";
 import { Guild } from "@/model/guild";
@@ -80,6 +80,7 @@ describe("cross-domain integration", () => {
       safety_alerts_channel_id: null,
       incidents_data: null,
     } as const;
+
     const guild = Schema.decodeSync(Guild)(wire);
     expect(guild.roles[0]?.name).toBe("WE DEM BOYZZ!!!!!!");
     expect(guild.emojis[0]?.name).toBe("party");
@@ -100,21 +101,26 @@ describe("cross-domain integration", () => {
         locked: false,
       },
     } as const;
+
     const thread = Schema.decodeSync(Channel)(threadWire);
     expect(thread._tag).toBe("PublicThread");
-    if (thread._tag === "PublicThread") {
+
+    if (Predicate.isTagged(thread, "PublicThread")) {
       expect(thread.threadMetadata?.archived).toBe(false);
     }
+
     expect(Schema.encodeSync(Channel)(thread)).toEqual(threadWire);
     expectTypeOf<ThreadMetadata>().not.toEqualTypeOf<unknown>();
 
     const dmWire = { id: "11", type: 1, recipients: [userWire] } as const;
     const dm = Schema.decodeSync(Channel)(dmWire);
-    if (dm._tag === "DM") {
+
+    if (Predicate.isTagged(dm, "DM")) {
       expect(dm.recipients?.[0]?.username).toBe("Mason");
     } else {
       throw new Error("Expected DM");
     }
+
     expect(Schema.encodeSync(Channel)(dm)).toEqual(dmWire);
   });
 
@@ -153,6 +159,7 @@ describe("cross-domain integration", () => {
         base_theme: 1,
       },
     } as const;
+
     const message = Schema.decodeSync(Message)(wire);
     expect(message.reactions?.[0]?.emoji).toEqual({ id: null, name: "🔥" });
     expect(message.stickerItems?.[0]?.name).toBe("Hello");
@@ -193,6 +200,7 @@ describe("cross-domain integration", () => {
       pinned: false,
       type: 0,
     } as const;
+
     const message = Schema.decodeSync(Message)(wire);
     expect(message.attachments[0]?.clipParticipants?.[0]?.username).toBe("Mason");
     expect(Schema.encodeSync(Message)(message)).toEqual(wire);

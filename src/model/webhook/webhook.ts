@@ -11,6 +11,7 @@ export const WebhookType = Schema.Enum({
   ChannelFollower: 2,
   Application: 3,
 });
+
 export type WebhookType = typeof WebhookType.Type;
 
 // Full user objects are owned by the user module; only UserId is imported to
@@ -21,6 +22,7 @@ export const WebhookUser = Schema.Struct({
   discriminator: Schema.optionalKey(Schema.String),
   avatar: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
+
 export type WebhookUser = typeof WebhookUser.Type;
 
 // Partial guild of the followed channel (Channel Follower webhooks only).
@@ -29,6 +31,7 @@ export const WebhookSourceGuild = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   icon: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
+
 export type WebhookSourceGuild = typeof WebhookSourceGuild.Type;
 
 // Partial channel that is being followed (Channel Follower webhooks only).
@@ -36,6 +39,7 @@ export const WebhookSourceChannel = Schema.Struct({
   id: ChannelId,
   name: Schema.optionalKey(Schema.String),
 });
+
 export type WebhookSourceChannel = typeof WebhookSourceChannel.Type;
 
 // https://docs.discord.com/developers/resources/webhook#webhook-object
@@ -61,4 +65,5 @@ export const Webhook = Schema.Struct({
     sourceChannel: "source_channel",
   }),
 );
+
 export type Webhook = typeof Webhook.Type;

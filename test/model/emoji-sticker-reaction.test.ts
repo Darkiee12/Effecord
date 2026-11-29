@@ -103,6 +103,7 @@ const typeProofs = (emojiId: EmojiId, stickerId: StickerId) => {
     invalidFormat,
   ];
 };
+
 void typeProofs;
 
 describe("emoji model", () => {
@@ -110,11 +111,14 @@ describe("emoji model", () => {
     for (const wire of [customEmojiWire, unicodeEmojiWire, deletedEmojiWire]) {
       expect(Schema.encodeSync(Emoji)(Schema.decodeSync(Emoji)(wire))).toEqual(wire);
     }
+
     const custom = Schema.decodeSync(Emoji)(customEmojiWire);
     expect(custom.id?.toString()).toBe("41771983429993937");
+
     if (custom.id !== null) {
       expectTypeOf(custom.id).toEqualTypeOf<EmojiId>();
     }
+
     expect(Schema.decodeSync(EmojiPartial)(deletedEmojiWire).name).toBeNull();
   });
 
@@ -138,6 +142,7 @@ describe("emoji model", () => {
       },
       available: true,
     };
+
     const decoded = Schema.decodeSync(Emoji)(withUser);
     expect(decoded.roles).toHaveLength(2);
     expect(decoded.roles?.[0]?.toString()).toBe("41771983429993000");
@@ -156,6 +161,7 @@ describe("emoji model", () => {
       expect(() => Schema.decodeUnknownSync(Emoji)(wire)).toThrow();
       expect(() => Schema.decodeUnknownSync(EmojiPartial)(wire)).toThrow();
     }
+
     // Roles must be valid snowflakes on the full object; the partial strips
     // unknown keys instead of rejecting them.
     expect(() =>
@@ -175,7 +181,7 @@ describe("emoji model", () => {
     expectTypeOf(emojiId).toEqualTypeOf<EmojiId>();
     expectTypeOf<EmojiId>().not.toEqualTypeOf<string>();
     expectTypeOf<EmojiId>().not.toEqualTypeOf<UserId>();
-    expect(() => Schema.decodeUnknownSync(EmojiId)("0")).toThrow();
+    expect(() => Schema.decodeSync(EmojiId)("0")).toThrow();
   });
 });
 
@@ -198,6 +204,7 @@ describe("sticker model", () => {
       type: 2,
       format_type: 1,
     } as const;
+
     const sticker = Schema.decodeSync(Sticker)(wire);
     expect(Object.hasOwn(sticker, "packId")).toBe(false);
     expect(Object.hasOwn(sticker, "guildId")).toBe(false);
@@ -248,12 +255,15 @@ describe("sticker model", () => {
     expect(StickerFormatType.enums.GIF).toBe(4);
     expectTypeOf<StickerType>().toEqualTypeOf<1 | 2>();
     expectTypeOf<StickerFormatType>().toEqualTypeOf<1 | 2 | 3 | 4>();
+
     for (const value of [0, 3, "1", null, 1.5]) {
       expect(() => Schema.decodeUnknownSync(StickerType)(value)).toThrow();
     }
+
     for (const value of [0, 5, "GIF", null]) {
       expect(() => Schema.decodeUnknownSync(StickerFormatType)(value)).toThrow();
     }
+
     expect(() => Schema.decodeUnknownSync(Sticker)({ ...stickerWire, type: 3 })).toThrow();
   });
 });
@@ -276,6 +286,7 @@ describe("reaction model", () => {
     expect(Schema.encodeSync(Reaction)(Schema.decodeSync(Reaction)(customWire))).toEqual(
       customWire,
     );
+
     const burstWire = {
       ...reactionWire,
       count_details: { burst: 2, normal: 3 },
@@ -284,6 +295,7 @@ describe("reaction model", () => {
       emoji: deletedEmojiWire,
       burst_colors: ["FF0000"],
     };
+
     const burst = Schema.decodeSync(Reaction)(burstWire);
     expect(burst.meBurst).toBe(true);
     expect(burst.burstColors).toEqual(["FF0000"]);
