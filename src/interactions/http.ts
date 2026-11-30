@@ -1,0 +1,281 @@
+import { Context, Data, Effect, Exit, Layer, ManagedRuntime, Match, Option, Schema } from "effect";
+
+import { type Interaction, InteractionCallbackType, InteractionType } from "@/model/interaction";
+import { CreateInteractionResponseBody } from "@/rest";
+import { InteractionContextError, InteractionNotFoundError } from "./router";
+import { InteractionVerificationError, parseVerifiedInteraction } from "./verify";
+
+const SIGNATURE_HEADER = "x-signature-ed25519";
+const TIMESTAMP_HEADER = "x-signature-timestamp";
+
+const encodeResponseBodyJson = Schema.encodeEffect(
+  Schema.fromJsonString(CreateInteractionResponseBody),
+);
+
+class InteractionBodyReadError extends Data.TaggedError("InteractionBodyReadError")<{
+  readonly reason: string;
+}> {}
+
+/**
+ * Minimal interaction dispatcher contract compatible with `InteractionRouter.make`.
+ */
+export interface InteractionDispatcher<out E = never, out R = never> {
+  readonly dispatch: (
+    interaction: Interaction,
+  ) => Effect.Effect<CreateInteractionResponseBody, E, R>;
+}
+
+/**
+ * Configuration options for `createInteractionHttpHandler`.
+ */
+export interface InteractionHttpHandlerOptions<out E = never, out R = never> {
+  readonly publicKey: string;
+  readonly router?: InteractionDispatcher<E, R>;
+}
+
+/**
+ * Effectful HTTP handler mapping standard Web Fetch `Request` objects into `Response` objects.
+ */
+export type InteractionHttpHandler<out E = never, out R = never> = (
+  request: Request,
+) => Effect.Effect<Response, E, R>;
+
+/**
+ * Standard Web Fetch entrypoint signature compatible with `Bun.serve` and Cloudflare Workers.
+ */
+export type WebFetchHandler = (request: Request) => Promise<Response>;
+
+const jsonResponse = (body: string, status: number): Response =>
+  new Response(body, {
+    status,
+    headers: {
+      "content-type": "application/json",
+    },
+  });
+
+const jsonErrorResponse = (error: string, status: number, allowPost = false): Response =>
+  new Response(JSON.stringify({ error }), {
+    status,
+    headers: allowPost
+      ? {
+          "content-type": "application/json",
+          allow: "POST",
+        }
+      : {
+          "content-type": "application/json",
+        },
+  });
+
+const requireHeader = (
+  headers: Headers,
+  name: string,
+): Effect.Effect<string, InteractionVerificationError> =>
+  Effect.fromOption(
+    Option.fromNullishOr(headers.get(name)).pipe(Option.filter((value) => value.length > 0)),
+    () =>
+      new InteractionVerificationError({
+        reason: `Missing ${name} header`,
+      }),
+  );
+
+const readRequestBytes = (request: Request): Effect.Effect<Uint8Array, InteractionBodyReadError> =>
+  Effect.tryPromise({
+    try: () => request.arrayBuffer(),
+    catch: () =>
+      new InteractionBodyReadError({
+        reason: "Failed to read interaction request body",
+      }),
+  }).pipe(Effect.map((buffer) => new Uint8Array(buffer)));
+
+const verifyAndDecodeRequest = (
+  publicKey: string,
+  request: Request,
+): Effect.Effect<
+  Interaction,
+  InteractionVerificationError | InteractionBodyReadError | Schema.SchemaError
+> =>
+  Effect.gen(function* () {
+    const signature = yield* requireHeader(request.headers, SIGNATURE_HEADER);
+    const timestamp = yield* requireHeader(request.headers, TIMESTAMP_HEADER);
+    const rawBody = yield* readRequestBytes(request);
+
+    return yield* parseVerifiedInteraction({
+      publicKey,
+      signature,
+      timestamp,
+      rawBody,
+    });
+  });
+
+const interactionTarget = (interaction: Interaction): string =>
+  Match.value(interaction).pipe(
+    Match.when({ type: InteractionType.enums.Ping }, () => "ping"),
+    Match.when({ type: InteractionType.enums.ApplicationCommand }, (cmd) => cmd.data.name),
+    Match.when(
+      { type: InteractionType.enums.ApplicationCommandAutocomplete },
+      (auto) => auto.data.name,
+    ),
+    Match.when({ type: InteractionType.enums.MessageComponent }, (comp) => comp.data.customId),
+    Match.when({ type: InteractionType.enums.ModalSubmit }, (modal) => modal.data.customId),
+    Match.exhaustive,
+  );
+
+const dispatchInteraction = <E, R>(
+  interaction: Interaction,
+  router: Option.Option<InteractionDispatcher<E, R>>,
+): Effect.Effect<CreateInteractionResponseBody, E | InteractionNotFoundError, R> =>
+  Match.value(interaction).pipe(
+    Match.when({ type: InteractionType.enums.Ping }, () =>
+      Effect.succeed<CreateInteractionResponseBody>({
+        type: InteractionCallbackType.enums.Pong,
+      }),
+    ),
+    Match.orElse((nonPing) =>
+      Option.match(router, {
+        onNone: () =>
+          Effect.fail(
+            new InteractionNotFoundError({
+              interactionType: nonPing.type,
+              target: interactionTarget(nonPing),
+            }),
+          ),
+        onSome: (dispatcher) => dispatcher.dispatch(nonPing),
+      }),
+    ),
+  );
+
+const dispatchToResponse = <E, R>(
+  interaction: Interaction,
+  router: Option.Option<InteractionDispatcher<E, R>>,
+): Effect.Effect<Response, never, R> =>
+  dispatchInteraction(interaction, router).pipe(
+    Effect.flatMap(encodeResponseBodyJson),
+    Effect.map((body) => jsonResponse(body, 200)),
+    Effect.catch((error) => {
+      if (error instanceof InteractionNotFoundError) {
+        return Effect.succeed(jsonErrorResponse("Interaction not found", 404));
+      }
+
+      if (error instanceof InteractionContextError) {
+        return Effect.succeed(jsonErrorResponse("Invalid interaction context", 400));
+      }
+
+      return Effect.succeed(jsonErrorResponse("Internal Server Error", 500));
+    }),
+  );
+
+/**
+ * Create a zero-Node Web Fetch Effect handler for Discord HTTP Interactions endpoints.
+ * Validates POST method, Ed25519 signature headers, and `Interaction` JSON schema before
+ * answering Ping with Pong or dispatching through the configured `InteractionRouter`.
+ */
+export const createInteractionHttpHandler = <E = never, R = never>(
+  options: InteractionHttpHandlerOptions<E, R>,
+): InteractionHttpHandler<never, R> => {
+  const router = Option.fromUndefinedOr(options.router);
+
+  return (request) => {
+    if (request.method.toUpperCase() !== "POST") {
+      return Effect.succeed(jsonErrorResponse("Method Not Allowed", 405, true));
+    }
+
+    return verifyAndDecodeRequest(options.publicKey, request).pipe(
+      Effect.matchEffect({
+        onFailure: (error) =>
+          Effect.succeed(
+            Match.value(error).pipe(
+              Match.tagsExhaustive({
+                InteractionVerificationError: () => jsonErrorResponse("Unauthorized", 401),
+                InteractionBodyReadError: () => jsonErrorResponse("Bad Request", 400),
+                SchemaError: () => jsonErrorResponse("Invalid interaction payload", 400),
+              }),
+            ),
+          ),
+        onSuccess: (interaction) => dispatchToResponse(interaction, router),
+      }),
+      Effect.catchDefect(() => Effect.succeed(jsonErrorResponse("Internal Server Error", 500))),
+    );
+  };
+};
+
+const exitToResponse = <E>(exit: Exit.Exit<Response, E>): Response =>
+  Exit.match(exit, {
+    onSuccess: (response) => response,
+    onFailure: () => jsonErrorResponse("Internal Server Error", 500),
+  });
+
+const adaptRunner =
+  <E, E2, R>(
+    handler: InteractionHttpHandler<E, R>,
+    runExit: (effect: Effect.Effect<Response, E, R>) => Promise<Exit.Exit<Response, E2>>,
+  ): WebFetchHandler =>
+  (request) =>
+    runExit(Effect.suspend(() => handler(request))).then(exitToResponse);
+
+type WebFetchRuntime<R, LE> =
+  | Layer.Layer<R, LE, never>
+  | ManagedRuntime.ManagedRuntime<R, LE>
+  | Context.Context<R>;
+
+const isManagedRuntime = <R, LE>(
+  value: WebFetchRuntime<R, LE>,
+): value is ManagedRuntime.ManagedRuntime<R, LE> => ManagedRuntime.isManagedRuntime(value);
+
+const isLayer = <R, LE>(value: WebFetchRuntime<R, LE>): value is Layer.Layer<R, LE, never> =>
+  Layer.isLayer(value);
+
+const isContext = <R, LE>(value: WebFetchRuntime<R, LE>): value is Context.Context<R> =>
+  Context.isContext(value);
+
+/**
+ * Adapt an Effectful `InteractionHttpHandler` into a standard `(request: Request) => Promise<Response>`
+ * handler suitable for `Bun.serve({ fetch })` or Cloudflare Workers.
+ */
+export function toWebFetchHandler<E = never>(
+  handler: InteractionHttpHandler<E, never>,
+): WebFetchHandler;
+
+export function toWebFetchHandler<R, E = never, LE = never>(
+  handler: InteractionHttpHandler<E, R>,
+  layer: Layer.Layer<R, LE, never>,
+): WebFetchHandler;
+
+export function toWebFetchHandler<R, E = never, LE = never>(
+  handler: InteractionHttpHandler<E, R>,
+  runtime: ManagedRuntime.ManagedRuntime<R, LE>,
+): WebFetchHandler;
+
+export function toWebFetchHandler<R, E = never>(
+  handler: InteractionHttpHandler<E, R>,
+  context: Context.Context<R>,
+): WebFetchHandler;
+
+export function toWebFetchHandler<R, E = never, LE = never>(
+  ...args:
+    | readonly [handler: InteractionHttpHandler<E, never>]
+    | readonly [handler: InteractionHttpHandler<E, R>, layerOrRuntime: WebFetchRuntime<R, LE>]
+): WebFetchHandler {
+  if (args.length === 1) {
+    return adaptRunner(args[0], (effect) => Effect.runPromiseExit(effect));
+  }
+
+  const [handler, layerOrRuntime] = args;
+
+  if (isManagedRuntime(layerOrRuntime)) {
+    return adaptRunner(handler, (effect) => layerOrRuntime.runPromiseExit(effect));
+  }
+
+  if (isLayer(layerOrRuntime)) {
+    const runtime = ManagedRuntime.make(layerOrRuntime);
+
+    return adaptRunner(handler, (effect) => runtime.runPromiseExit(effect));
+  }
+
+  if (isContext(layerOrRuntime)) {
+    const runWithContext = Effect.runPromiseExitWith(layerOrRuntime);
+
+    return adaptRunner(handler, (effect) => runWithContext(effect));
+  }
+
+  return () => Promise.resolve(jsonErrorResponse("Internal Server Error", 500));
+}

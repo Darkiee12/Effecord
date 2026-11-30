@@ -1,8 +1,8 @@
-import { Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from "effect";
+import { Context, Effect, Layer, Option, PubSub, Schema, Semaphore, Stream } from "effect";
 
 import { DiscordConfig } from "@/config";
 import type { GuildId } from "@/model/guild";
-import type { GatewayCommand, GatewayEvent } from "@/model/gateway";
+import { LargeThreshold, type GatewayCommand, type GatewayEvent } from "@/model/gateway";
 import { DiscordRest } from "@/rest/client";
 import { GatewayConfigurationError, GatewayDiscoveryError, GatewaySendError } from "./error";
 import { IdentifyLimiter } from "./identify-limiter";
@@ -48,7 +48,9 @@ const makeEventBus = Effect.gen(function* () {
     handler: (event: EventOf<Tag>) => Effect.Effect<A, E, R>,
   ) => Stream.runForEach(fromEvent(tag), handler);
 
-  return { dispatches: dispatchStream, events, fromEvent, handleEvent, publish };
+  const subscribe = PubSub.subscribe(live);
+
+  return { dispatches: dispatchStream, events, fromEvent, handleEvent, publish, subscribe };
 });
 
 export class GatewayEventBus extends Context.Service<
@@ -95,6 +97,15 @@ const makeSharder = Effect.gen(function* () {
     return yield* new GatewayConfigurationError({ reason: "Invalid shard count or range" });
   }
 
+  if (
+    Option.isSome(config.largeThreshold) &&
+    !Schema.is(LargeThreshold)(config.largeThreshold.value)
+  ) {
+    return yield* new GatewayConfigurationError({
+      reason: "largeThreshold must be an integer between 50 and 250",
+    });
+  }
+
   const identify = yield* IdentifyLimiter.make(
     info.sessionStartLimit,
     discover.pipe(Effect.map((current) => current.sessionStartLimit)),
@@ -117,6 +128,19 @@ const makeSharder = Effect.gen(function* () {
       url: info.url,
       token: config.token,
       intents: config.intents,
+      compression: config.compression,
+      ...Option.match(config.presence, {
+        onNone: () => ({}),
+        onSome: (presence) => ({ presence }),
+      }),
+      ...Option.match(config.largeThreshold, {
+        onNone: () => ({}),
+        onSome: (largeThreshold) => ({ largeThreshold }),
+      }),
+      ...Option.match(config.onDecodeError, {
+        onNone: () => ({}),
+        onSome: (onDecodeError) => ({ onDecodeError }),
+      }),
       identify: (write) => identify(id, write),
       startAfter: previousGroup,
       onEvent: (event) => bus.publish(id, event),

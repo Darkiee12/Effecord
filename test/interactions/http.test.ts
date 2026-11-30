@@ -1,0 +1,773 @@
+import { describe, expect, test } from "bun:test";
+import { Context, Data, Effect, Layer, ManagedRuntime, Option, Predicate, Redacted } from "effect";
+
+import { Autocomplete, Command, Component, InteractionRouter, Modal } from "@/interactions/router";
+import { createInteractionHttpHandler, toWebFetchHandler } from "@/interactions/http";
+import { InteractionCallbackType } from "@/model/interaction";
+
+const toHex = (bytes: Uint8Array): string =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+const signPayload = async (
+  privateKey: CryptoKey,
+  timestamp: string,
+  rawBody: string | Uint8Array,
+): Promise<string> => {
+  const timestampBytes = new TextEncoder().encode(timestamp);
+  const bodyBytes = Predicate.isString(rawBody) ? new TextEncoder().encode(rawBody) : rawBody;
+  const message = new Uint8Array(timestampBytes.byteLength + bodyBytes.byteLength);
+
+  message.set(timestampBytes, 0);
+  message.set(bodyBytes, timestampBytes.byteLength);
+
+  const signature = await crypto.subtle.sign("Ed25519", privateKey, message);
+
+  return toHex(new Uint8Array(signature));
+};
+
+const generateTestKeypair = async () => {
+  const keypair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+
+  if (!("publicKey" in keypair) || !("privateKey" in keypair)) {
+    return Promise.reject(new Error("Expected Ed25519 CryptoKeyPair"));
+  }
+
+  const publicKeyBytes = new Uint8Array(await crypto.subtle.exportKey("raw", keypair.publicKey));
+
+  return {
+    publicKey: toHex(publicKeyBytes),
+    privateKey: keypair.privateKey,
+  };
+};
+
+const makeSignedRequest = async (
+  privateKey: CryptoKey,
+  body: string | Uint8Array,
+  options: {
+    readonly method?: string;
+    readonly timestamp?: string;
+    readonly headers?: Record<string, string>;
+  } = {},
+): Promise<Request> => {
+  const timestamp = options.timestamp ?? "1733011200";
+  const signature = await signPayload(privateKey, timestamp, body);
+  const requestBody = body instanceof Uint8Array ? new Blob([new Uint8Array(body)]) : body;
+
+  return new Request("https://interactions.effecord.test/discord", {
+    method: options.method ?? "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-signature-ed25519": signature,
+      "x-signature-timestamp": timestamp,
+      ...options.headers,
+    },
+    body: requestBody,
+  });
+};
+
+const timestampIso = "2026-01-01T00:00:00.000Z";
+
+const userWire = {
+  id: "53908099506183680",
+  username: "mason",
+  discriminator: "0",
+  global_name: "Mason",
+  avatar: null,
+} as const;
+
+const memberWire = {
+  user: userWire,
+  roles: ["200000000000000001"],
+  joined_at: timestampIso,
+  deaf: false,
+  mute: false,
+  flags: 0,
+  permissions: "2048",
+} as const;
+
+const guildChannelWire = {
+  id: "300000000000000001",
+  guild_id: "100000000000000001",
+  type: 0,
+  name: "general",
+} as const;
+
+const dmChannelWire = {
+  id: "300000000000000003",
+  type: 1,
+  recipients: [userWire],
+} as const;
+
+const messageWire = {
+  id: "500000000000000001",
+  channel_id: guildChannelWire.id,
+  author: userWire,
+  content: "Choose",
+  timestamp: timestampIso,
+  edited_timestamp: null,
+  tts: false,
+  mention_everyone: false,
+  mentions: [],
+  mention_roles: [],
+  attachments: [],
+  embeds: [],
+  pinned: false,
+  type: 0,
+} as const;
+
+const pingWire = {
+  id: "900000000000000001",
+  application_id: "920000000000000001",
+  type: 1,
+  token: "ping-token",
+  version: 1,
+} as const;
+
+const guildCommandWire = (name: string) => ({
+  id: "900000000000000002",
+  application_id: "920000000000000001",
+  type: 2,
+  token: "cmd-secret-token",
+  version: 1,
+  guild_id: "100000000000000001",
+  channel_id: guildChannelWire.id,
+  channel: guildChannelWire,
+  member: memberWire,
+  context: 0,
+  authorizing_integration_owners: { "0": "100000000000000001" },
+  data: {
+    id: "910000000000000001",
+    name,
+    type: 1,
+    guild_id: "100000000000000001",
+  },
+});
+
+const dmCommandWire = (name: string) => ({
+  id: "900000000000000003",
+  application_id: "920000000000000001",
+  type: 2,
+  token: "dm-secret-token",
+  version: 1,
+  channel_id: dmChannelWire.id,
+  channel: dmChannelWire,
+  user: userWire,
+  context: 1,
+  authorizing_integration_owners: { "1": userWire.id },
+  data: {
+    id: "910000000000000002",
+    name,
+    type: 1,
+  },
+});
+
+const buttonWire = (customId: string) => ({
+  id: "900000000000000004",
+  application_id: "920000000000000001",
+  type: 3,
+  token: "btn-token",
+  version: 1,
+  guild_id: "100000000000000001",
+  channel_id: guildChannelWire.id,
+  channel: guildChannelWire,
+  member: memberWire,
+  message: messageWire,
+  data: {
+    custom_id: customId,
+    component_type: 2,
+  },
+});
+
+const autocompleteWire = (name: string, query: string) => ({
+  id: "900000000000000005",
+  application_id: "920000000000000001",
+  type: 4,
+  token: "auto-token",
+  version: 1,
+  user: userWire,
+  data: {
+    id: "910000000000000005",
+    name,
+    type: 1,
+    options: [{ type: 3, name: "query", value: query, focused: true }],
+  },
+});
+
+const modalWire = (customId: string, reason: string) => ({
+  id: "900000000000000006",
+  application_id: "920000000000000001",
+  type: 5,
+  token: "modal-token",
+  version: 1,
+  user: userWire,
+  data: {
+    custom_id: customId,
+    components: [
+      {
+        type: 1,
+        components: [{ type: 4, custom_id: "reason", value: reason }],
+      },
+    ],
+  },
+});
+
+class GreetingService extends Context.Service<GreetingService, { readonly prefix: string }>()(
+  "test/GreetingService",
+) {}
+
+class SecretHandlerError extends Data.TaggedError("SecretHandlerError")<{
+  readonly detail: string;
+  readonly secret: Redacted.Redacted<string>;
+}> {}
+
+describe("HTTP interactions endpoint adapter", () => {
+  test("rejects non-POST requests with 405 Method Not Allowed and Allow: POST", async () => {
+    const { publicKey } = await generateTestKeypair();
+    const handler = createInteractionHttpHandler({ publicKey });
+
+    for (const method of ["GET", "PUT", "DELETE", "PATCH"]) {
+      const response = await Effect.runPromise(
+        handler(new Request("https://interactions.effecord.test/discord", { method })),
+      );
+
+      expect(response.status).toBe(405);
+      expect(response.headers.get("Allow")).toBe("POST");
+    }
+  });
+
+  test("returns 401 Unauthorized when signature headers are missing, malformed, or invalid", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+    const other = await generateTestKeypair();
+    const handler = createInteractionHttpHandler({ publicKey });
+    const rawBody = JSON.stringify(pingWire);
+    const timestamp = "1733011200";
+    const validSignature = await signPayload(privateKey, timestamp, rawBody);
+
+    const missingSignature = await Effect.runPromise(
+      handler(
+        new Request("https://interactions.effecord.test/discord", {
+          method: "POST",
+          headers: { "x-signature-timestamp": timestamp },
+          body: rawBody,
+        }),
+      ),
+    );
+
+    const missingTimestamp = await Effect.runPromise(
+      handler(
+        new Request("https://interactions.effecord.test/discord", {
+          method: "POST",
+          headers: { "x-signature-ed25519": validSignature },
+          body: rawBody,
+        }),
+      ),
+    );
+
+    const emptySignature = await Effect.runPromise(
+      handler(
+        new Request("https://interactions.effecord.test/discord", {
+          method: "POST",
+          headers: {
+            "x-signature-ed25519": "",
+            "x-signature-timestamp": timestamp,
+          },
+          body: rawBody,
+        }),
+      ),
+    );
+
+    const badHexSignature = await Effect.runPromise(
+      handler(
+        new Request("https://interactions.effecord.test/discord", {
+          method: "POST",
+          headers: {
+            "x-signature-ed25519": "not-valid-hex",
+            "x-signature-timestamp": timestamp,
+          },
+          body: rawBody,
+        }),
+      ),
+    );
+
+    const wrongKeySignature = await Effect.runPromise(
+      handler(await makeSignedRequest(other.privateKey, rawBody, { timestamp })),
+    );
+
+    const tamperedBodyRequest = new Request("https://interactions.effecord.test/discord", {
+      method: "POST",
+      headers: {
+        "x-signature-ed25519": validSignature,
+        "x-signature-timestamp": timestamp,
+      },
+      body: JSON.stringify({ ...pingWire, version: 2 }),
+    });
+
+    const tamperedBody = await Effect.runPromise(handler(tamperedBodyRequest));
+
+    const invalidUtf8 = new Uint8Array([0xff, 0xfe, 0xfd]);
+
+    const invalidUtf8Response = await Effect.runPromise(
+      handler(await makeSignedRequest(privateKey, invalidUtf8, { timestamp })),
+    );
+
+    expect(missingSignature.status).toBe(401);
+    expect(missingTimestamp.status).toBe(401);
+    expect(emptySignature.status).toBe(401);
+    expect(badHexSignature.status).toBe(401);
+    expect(wrongKeySignature.status).toBe(401);
+    expect(tamperedBody.status).toBe(401);
+    expect(invalidUtf8Response.status).toBe(401);
+  });
+
+  test("returns 400 Bad Request for malformed JSON or invalid Interaction schema payload", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+    const handler = createInteractionHttpHandler({ publicKey });
+
+    const malformedJsonResponse = await Effect.runPromise(
+      handler(await makeSignedRequest(privateKey, "{not-valid-json")),
+    );
+
+    const invalidInteractionResponse = await Effect.runPromise(
+      handler(await makeSignedRequest(privateKey, JSON.stringify({ id: "bad", type: 99 }))),
+    );
+
+    const consumedRequest = await makeSignedRequest(privateKey, JSON.stringify(pingWire));
+
+    await consumedRequest.text();
+
+    const consumedBodyResponse = await Effect.runPromise(handler(consumedRequest));
+
+    expect(malformedJsonResponse.status).toBe(400);
+    expect(invalidInteractionResponse.status).toBe(400);
+    expect(consumedBodyResponse.status).toBe(400);
+  });
+
+  test("responds to verified Ping with 200 application/json Pong even without a router", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+    const handler = createInteractionHttpHandler({ publicKey });
+    const rawBody = JSON.stringify(pingWire);
+    const timestamp = "1733011200";
+    const signature = await signPayload(privateKey, timestamp, rawBody);
+
+    const response = await Effect.runPromise(
+      handler(
+        new Request("https://interactions.effecord.test/discord", {
+          method: "POST",
+          headers: {
+            "X-Signature-Ed25519": signature.toUpperCase(),
+            "X-Signature-Timestamp": timestamp,
+          },
+          body: rawBody,
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/json");
+    expect(await response.json()).toEqual({ type: InteractionCallbackType.enums.Pong });
+  });
+
+  test("dispatches commands, components, autocomplete, and modals into encoded 200 JSON", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+
+    const router = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "greet", description: "Greet user" },
+          handler: (ctx) =>
+            Effect.succeed({
+              type: InteractionCallbackType.enums.ChannelMessageWithSource,
+              data: {
+                content: `Hello ${ctx.user.username}!`,
+                allowedMentions: { parse: [] },
+              },
+            }),
+        }),
+        Command.global({
+          definition: { name: "open-modal", description: "Open modal" },
+          handler: () =>
+            Effect.succeed({
+              type: InteractionCallbackType.enums.Modal,
+              data: {
+                customId: "survey_modal",
+                title: "Feedback",
+                components: [
+                  {
+                    type: 18,
+                    label: "Notes",
+                    component: {
+                      type: 4,
+                      customId: "notes",
+                      style: 1,
+                      minLength: 5,
+                    },
+                  },
+                ],
+              },
+            }),
+        }),
+      ],
+      components: [
+        Component.button("confirm", (ctx) =>
+          Effect.succeed({
+            type: InteractionCallbackType.enums.UpdateMessage,
+            data: { content: `confirmed:${ctx.data.customId}` },
+          }),
+        ),
+      ],
+      autocompletes: [
+        Autocomplete.handle("search", (ctx) => {
+          const query = Option.match(ctx.focused, {
+            onNone: () => "",
+            onSome: (opt) => String(opt.value),
+          });
+
+          return Effect.succeed({
+            type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+            data: {
+              choices: [{ name: `Pick ${query}`, value: query }],
+            },
+          });
+        }),
+      ],
+      modals: [
+        Modal.submit("feedback", (ctx) =>
+          Effect.succeed({
+            type: InteractionCallbackType.enums.ChannelMessageWithSource,
+            data: { content: `modal:${ctx.data.customId}` },
+          }),
+        ),
+      ],
+    });
+
+    const handler = createInteractionHttpHandler({ publicKey, router });
+
+    const commandRes = await Effect.runPromise(
+      handler(await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("greet")))),
+    );
+
+    const modalCmdRes = await Effect.runPromise(
+      handler(await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("open-modal")))),
+    );
+
+    const componentRes = await Effect.runPromise(
+      handler(await makeSignedRequest(privateKey, JSON.stringify(buttonWire("confirm")))),
+    );
+
+    const autocompleteRes = await Effect.runPromise(
+      handler(
+        await makeSignedRequest(privateKey, JSON.stringify(autocompleteWire("search", "eff"))),
+      ),
+    );
+
+    const modalRes = await Effect.runPromise(
+      handler(
+        await makeSignedRequest(privateKey, JSON.stringify(modalWire("feedback", "awesome"))),
+      ),
+    );
+
+    expect(commandRes.status).toBe(200);
+    expect(commandRes.headers.get("content-type")).toBe("application/json");
+    expect(await commandRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: {
+        content: "Hello mason!",
+        allowed_mentions: { parse: [] },
+      },
+    });
+
+    expect(modalCmdRes.status).toBe(200);
+    expect(await modalCmdRes.json()).toEqual({
+      type: InteractionCallbackType.enums.Modal,
+      data: {
+        custom_id: "survey_modal",
+        title: "Feedback",
+        components: [
+          {
+            type: 18,
+            label: "Notes",
+            component: {
+              type: 4,
+              custom_id: "notes",
+              style: 1,
+              min_length: 5,
+            },
+          },
+        ],
+      },
+    });
+
+    expect(componentRes.status).toBe(200);
+    expect(await componentRes.json()).toEqual({
+      type: InteractionCallbackType.enums.UpdateMessage,
+      data: { content: "confirmed:confirm" },
+    });
+
+    expect(autocompleteRes.status).toBe(200);
+    expect(await autocompleteRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+      data: { choices: [{ name: "Pick eff", value: "eff" }] },
+    });
+
+    expect(modalRes.status).toBe(200);
+    expect(await modalRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "modal:feedback" },
+    });
+  });
+
+  test("returns 404 for unhandled interactions and 400 for context mismatch", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+
+    const router = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "guild-only", description: "Guild only" },
+          handler: () => Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+        }),
+      ],
+    });
+
+    const withRouter = createInteractionHttpHandler({ publicKey, router });
+    const withoutRouter = createInteractionHttpHandler({ publicKey });
+
+    const unknownCommand = await Effect.runPromise(
+      withRouter(await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("missing")))),
+    );
+
+    const unknownButton = await Effect.runPromise(
+      withRouter(await makeSignedRequest(privateKey, JSON.stringify(buttonWire("missing-btn")))),
+    );
+
+    const noRouterCommand = await Effect.runPromise(
+      withoutRouter(
+        await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("guild-only"))),
+      ),
+    );
+
+    const wrongContext = await Effect.runPromise(
+      withRouter(await makeSignedRequest(privateKey, JSON.stringify(dmCommandWire("guild-only")))),
+    );
+
+    const wrongContextText = await wrongContext.text();
+
+    expect(unknownCommand.status).toBe(404);
+    expect(unknownButton.status).toBe(404);
+    expect(noRouterCommand.status).toBe(404);
+    expect(wrongContext.status).toBe(400);
+    expect(wrongContextText).not.toContain("dm-secret-token");
+  });
+
+  test("returns 500 on handler errors, defects, and response encode failures without leaking secrets", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+    const secretValue = "ultra-secret-bot-credential";
+
+    const router = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "fail-typed", description: "Fails with typed error" },
+          handler: () =>
+            Effect.fail(
+              new SecretHandlerError({
+                detail: "internal-database-host:5432",
+                secret: Redacted.make(secretValue),
+              }),
+            ),
+        }),
+        Command.guild({
+          definition: { name: "die-defect", description: "Dies with defect" },
+          handler: () => Effect.die(new Error("boom-internal-stack-secret")),
+        }),
+        Command.guild({
+          definition: { name: "invalid-response", description: "Returns invalid schema response" },
+          handler: () =>
+            Effect.succeed({
+              type: InteractionCallbackType.enums.ChannelMessageWithSource,
+              data: { content: "x".repeat(2_005) },
+            }),
+        }),
+      ],
+    });
+
+    const handler = createInteractionHttpHandler({ publicKey, router });
+
+    const typedFailRes = await Effect.runPromise(
+      handler(await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("fail-typed")))),
+    );
+
+    const typedFailBody = await typedFailRes.text();
+
+    const defectRes = await Effect.runPromise(
+      handler(await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("die-defect")))),
+    );
+
+    const defectBody = await defectRes.text();
+
+    const encodeFailRes = await Effect.runPromise(
+      handler(
+        await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("invalid-response"))),
+      ),
+    );
+
+    const encodeFailBody = await encodeFailRes.text();
+
+    expect(typedFailRes.status).toBe(500);
+    expect(typedFailBody).not.toContain(secretValue);
+    expect(typedFailBody).not.toContain("internal-database-host");
+    expect(typedFailBody).not.toContain("cmd-secret-token");
+
+    expect(defectRes.status).toBe(500);
+    expect(defectBody).not.toContain("boom-internal-stack-secret");
+    expect(defectBody).not.toContain("cmd-secret-token");
+
+    expect(encodeFailRes.status).toBe(500);
+    expect(encodeFailBody).not.toContain("xxxx");
+  });
+
+  test("toWebFetchHandler supports no-layer, Layer (memoized), ManagedRuntime, Context, and error-safe failures", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+
+    const simpleHandler = createInteractionHttpHandler({ publicKey });
+    const simpleFetch = toWebFetchHandler(simpleHandler);
+
+    const pingResponse = await simpleFetch(
+      await makeSignedRequest(privateKey, JSON.stringify(pingWire)),
+    );
+
+    expect(pingResponse.status).toBe(200);
+    expect(await pingResponse.json()).toEqual({ type: 1 });
+
+    const serviceRouter = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "hello", description: "Hello with service" },
+          handler: (ctx) =>
+            Effect.map(GreetingService, (service) => ({
+              type: InteractionCallbackType.enums.ChannelMessageWithSource,
+              data: { content: `${service.prefix} ${ctx.user.username}` },
+            })),
+        }),
+      ],
+    });
+
+    const serviceHandler = createInteractionHttpHandler({ publicKey, router: serviceRouter });
+
+    let layerBuilds = 0;
+
+    const greetingLayer = Layer.effect(
+      GreetingService,
+      Effect.sync(() => {
+        layerBuilds += 1;
+
+        return { prefix: "Ahoy" };
+      }),
+    );
+
+    const layerFetch = toWebFetchHandler(serviceHandler, greetingLayer);
+
+    expect(layerBuilds).toBe(0);
+
+    const firstLayerRes = await layerFetch(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("hello"))),
+    );
+
+    const secondLayerRes = await layerFetch(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("hello"))),
+    );
+
+    expect(layerBuilds).toBe(1);
+    expect(firstLayerRes.status).toBe(200);
+    expect(await firstLayerRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "Ahoy mason" },
+    });
+    expect(secondLayerRes.status).toBe(200);
+
+    const managedRuntime = ManagedRuntime.make(
+      Layer.succeed(GreetingService, { prefix: "Managed" }),
+    );
+
+    const runtimeFetch = toWebFetchHandler(serviceHandler, managedRuntime);
+
+    const runtimeRes = await runtimeFetch(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("hello"))),
+    );
+
+    expect(runtimeRes.status).toBe(200);
+    expect(await runtimeRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "Managed mason" },
+    });
+
+    await managedRuntime.dispose();
+
+    const disposedRes = await runtimeFetch(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("hello"))),
+    );
+
+    expect(disposedRes.status).toBe(500);
+
+    const serviceContext = Context.make(GreetingService, { prefix: "DirectContext" });
+    const contextFetch = toWebFetchHandler(serviceHandler, serviceContext);
+
+    const contextRes = await contextFetch(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("hello"))),
+    );
+
+    expect(contextRes.status).toBe(200);
+    expect(await contextRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "DirectContext mason" },
+    });
+
+    const failingLayer = Layer.effect(
+      GreetingService,
+      Effect.fail(
+        new SecretHandlerError({
+          detail: "cannot-connect-db-secret",
+          secret: Redacted.make("db-password"),
+        }),
+      ),
+    );
+
+    const failingLayerFetch = toWebFetchHandler(serviceHandler, failingLayer);
+
+    const failingLayerRes = await failingLayerFetch(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("hello"))),
+    );
+
+    expect(failingLayerRes.status).toBe(500);
+    expect(await failingLayerRes.text()).not.toContain("cannot-connect-db-secret");
+
+    const unhandledRes = await simpleFetch(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("missing"))),
+    );
+
+    expect(unhandledRes.status).toBe(404);
+
+    const failingEffectFetch = toWebFetchHandler(() =>
+      Effect.fail(
+        new SecretHandlerError({
+          detail: "unhandled-custom-failure",
+          secret: Redacted.make("custom-secret"),
+        }),
+      ),
+    );
+
+    const failingEffectRes = await failingEffectFetch(
+      new Request("https://interactions.effecord.test/discord", { method: "POST" }),
+    );
+
+    expect(failingEffectRes.status).toBe(500);
+    expect(await failingEffectRes.text()).not.toContain("unhandled-custom-failure");
+
+    const throwingHandlerFetch = toWebFetchHandler(() => Effect.die("sync-handler-defect-secret"));
+
+    const throwingHandlerRes = await throwingHandlerFetch(
+      new Request("https://interactions.effecord.test/discord", { method: "POST" }),
+    );
+
+    expect(throwingHandlerRes.status).toBe(500);
+    expect(await throwingHandlerRes.text()).not.toContain("sync-handler-defect-secret");
+  });
+});

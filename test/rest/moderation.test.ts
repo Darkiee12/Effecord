@@ -8,6 +8,9 @@ import { Permission } from "@/model/permission";
 import { RoleId } from "@/model/role";
 import { UserId } from "@/model/user";
 import { DISCORD_API_URL, DiscordRest } from "@/rest";
+import { OAuthAccessToken } from "@/rest/payloads/members";
+
+const redactedString: (value: Redacted.Redacted<string>) => string = String;
 
 const userWire = {
   id: "53908099506183680",
@@ -159,10 +162,15 @@ test("members.add distinguishes HTTP 201 (Option.some) vs HTTP 204 (Option.none)
 
       expect(emptySearch).toBeInstanceOf(Schema.SchemaError);
 
+      const accessToken = Redacted.make("oauth-token");
+      const labeledAccessToken = yield* Schema.decodeEffect(OAuthAccessToken)("oauth-token");
+      expect(redactedString(labeledAccessToken)).toBe("<redacted:OAuthAccessToken>");
+      expect(JSON.stringify({ accessToken: labeledAccessToken })).not.toContain("oauth-token");
+
       const joined = yield* rest.members.add({
         guildId,
         userId,
-        body: { accessToken: "oauth-token", nick: "Joined", roles: [roleId] },
+        body: { accessToken, nick: "Joined", roles: [roleId] },
       });
 
       expect(Option.isSome(joined)).toBe(true);
@@ -172,10 +180,20 @@ test("members.add distinguishes HTTP 201 (Option.some) vs HTTP 204 (Option.none)
       const alreadyPresent = yield* rest.members.add({
         guildId,
         userId,
-        body: { accessToken: "oauth-token" },
+        body: { accessToken: labeledAccessToken },
       });
 
       expect(alreadyPresent).toEqual(Option.none());
+
+      const emptyOAuthToken = yield* rest.members
+        .add({
+          guildId,
+          userId,
+          body: { accessToken: Redacted.make("") },
+        })
+        .pipe(Effect.flip);
+
+      expect(emptyOAuthToken).toBeInstanceOf(HttpBody.HttpBodyError);
 
       yield* rest.members.edit({
         guildId,

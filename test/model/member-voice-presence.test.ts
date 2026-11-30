@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
-import { Schema, type DateTime } from "effect";
+import { Predicate, Redacted, Schema, type DateTime } from "effect";
 import type { ChannelId } from "@/model/channel/channel";
-import type { UserId } from "@/model/user/user";
+import { User, type UserId } from "@/model/user/user";
 import {
   GatewayGuildMember,
   GuildMember,
@@ -18,6 +18,8 @@ import {
   Presence,
   PresenceStatus,
 } from "@/model/presence";
+
+const redactedString: (value: Redacted.Redacted<string>) => string = String;
 
 const exampleUser = {
   id: "80351110224678912",
@@ -268,6 +270,18 @@ describe("presence model", () => {
     expect(presence.status).toBe("online");
     expect(presence.activities).toHaveLength(1);
     expect(presence.activities[0]?.type).toBe(ActivityType.enums.Playing);
+    const joinSecret = presence.activities[0]?.secrets?.join;
+    expect(Redacted.isRedacted(joinSecret)).toBe(true);
+
+    if (!Redacted.isRedacted(joinSecret)) {
+      throw new Error("Expected redacted join secret");
+    }
+
+    expect(Redacted.value(joinSecret)).toBe("025ed05c71f639de8bfaa0d679d7c94b2fdce12f");
+    expect(redactedString(joinSecret)).toBe("<redacted:ActivityJoinSecret>");
+    expect(
+      JSON.stringify(presence, (_, value) => (Predicate.isBigInt(value) ? String(value) : value)),
+    ).not.toContain("025ed05c71f639de8bfaa0d679d7c94b2fdce12f");
     expect(presence.clientStatus).toEqual({ desktop: "online" });
     expect(Schema.encodeSync(Presence)(presence)).toEqual(examplePresence);
     expectTypeOf<Presence["status"]>().toEqualTypeOf<PresenceStatus>();
@@ -379,6 +393,64 @@ describe("presence model", () => {
         buttons: ["a", "b", "c"],
       }),
     ).toThrow();
+  });
+
+  test("redacts activity secrets and user email without leaking in String or JSON", () => {
+    const secretsActivity = Schema.decodeSync(Activity)({
+      name: "Co-op",
+      type: 0,
+      created_at: 1,
+      secrets: { join: "join-sec", spectate: "spec-sec", match: "match-sec" },
+    });
+
+    if (
+      !Redacted.isRedacted(secretsActivity.secrets?.spectate) ||
+      !Redacted.isRedacted(secretsActivity.secrets?.match)
+    ) {
+      throw new Error("Expected redacted spectate and match secrets");
+    }
+
+    expect(Redacted.isRedacted(secretsActivity.secrets?.join)).toBe(true);
+    expect(redactedString(secretsActivity.secrets.spectate)).toBe(
+      "<redacted:ActivitySpectateSecret>",
+    );
+    expect(redactedString(secretsActivity.secrets.match)).toBe("<redacted:ActivityMatchSecret>");
+    expect(JSON.stringify(secretsActivity)).not.toContain("join-sec");
+    expect(JSON.stringify(secretsActivity)).not.toContain("spec-sec");
+    expect(JSON.stringify(secretsActivity)).not.toContain("match-sec");
+    expect(Schema.encodeSync(Activity)(secretsActivity)).toEqual({
+      name: "Co-op",
+      type: 0,
+      created_at: 1,
+      secrets: { join: "join-sec", spectate: "spec-sec", match: "match-sec" },
+    });
+
+    const userWithEmail = Schema.decodeSync(User)({
+      ...exampleUser,
+      email: "mason@discord.example",
+    });
+
+    expect(Redacted.isRedacted(userWithEmail.email)).toBe(true);
+
+    if (!Redacted.isRedacted(userWithEmail.email)) {
+      throw new Error("Expected redacted user email");
+    }
+
+    expect(Redacted.value(userWithEmail.email)).toBe("mason@discord.example");
+    expect(redactedString(userWithEmail.email)).toBe("<redacted:UserEmail>");
+    expect(
+      JSON.stringify(userWithEmail, (_, value) =>
+        Predicate.isBigInt(value) ? String(value) : value,
+      ),
+    ).not.toContain("mason@discord.example");
+    expect(Schema.encodeSync(User)(userWithEmail)).toEqual({
+      ...exampleUser,
+      email: "mason@discord.example",
+    });
+
+    const userWithNullEmail = Schema.decodeSync(User)({ ...exampleUser, email: null });
+    expect(userWithNullEmail.email).toBeNull();
+    expect(Schema.encodeSync(User)(userWithNullEmail)).toEqual({ ...exampleUser, email: null });
   });
 
   test("rejects malformed presence payloads", () => {

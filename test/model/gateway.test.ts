@@ -1,5 +1,5 @@
 import { expect, expectTypeOf, test } from "bun:test";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Predicate, Redacted, Schema } from "effect";
 
 import { ChannelId } from "@/model/channel";
 import {
@@ -11,14 +11,19 @@ import {
   GatewayIntents,
   GatewayOpcode,
   GatewayOutboundJson,
+  type GuildMembersChunk,
   makeGatewayIntents,
+  type MessageReactionAdd,
   privilegedGatewayIntents,
   UnknownEvent,
+  type VoiceServerUpdate,
 } from "@/model/gateway";
 import { GuildId } from "@/model/guild";
 import { type ApplicationCommandInteraction, InteractionId } from "@/model/interaction";
 import { MessageId } from "@/model/message";
 import { UserId } from "@/model/user";
+
+const redactedString: (value: Redacted.Redacted<string>) => string = String;
 
 const user = { id: "1", username: "bot", discriminator: "0", global_name: null, avatar: null };
 const channel = { id: "2", guild_id: "3", type: 0, name: "general" };
@@ -221,8 +226,10 @@ test("encodes each outbound Gateway opcode with wire keys and rejects invalid co
   const userId = Schema.decodeSync(UserId)("1");
   const properties = { os: "linux", browser: "effecord", device: "effecord" };
 
+  const rawToken = "test-token";
+
   const base = {
-    token: "test-token",
+    token: Redacted.make(rawToken),
     properties,
     intents: makeGatewayIntents("Guilds", "MessageContent"),
   };
@@ -235,7 +242,7 @@ test("encodes each outbound Gateway opcode with wire keys and rejects invalid co
       { op: GatewayOpcode.Identify, d: { ...base, shard: [1, 2], largeThreshold: 75 } },
       {
         op: 2,
-        d: { token: base.token, properties, intents: 32_769, shard: [1, 2], large_threshold: 75 },
+        d: { token: rawToken, properties, intents: 32_769, shard: [1, 2], large_threshold: 75 },
       },
     ],
     [
@@ -247,8 +254,11 @@ test("encodes each outbound Gateway opcode with wire keys and rejects invalid co
       { op: 1, d: 0 },
     ],
     [
-      { op: GatewayOpcode.Resume, d: { token: base.token, sessionId: "session", sequence: 7 } },
-      { op: 6, d: { token: base.token, session_id: "session", seq: 7 } },
+      {
+        op: GatewayOpcode.Resume,
+        d: { token: base.token, sessionId: Redacted.make("session"), sequence: 7 },
+      },
+      { op: 6, d: { token: rawToken, session_id: "session", seq: 7 } },
     ],
     [
       { op: GatewayOpcode.UpdatePresence, d: status },
@@ -301,6 +311,15 @@ test("encodes each outbound Gateway opcode with wire keys and rejects invalid co
       d: { guildId, userIds: [userId], nonce: "🧪".repeat(9) },
     }),
   ).toThrow(Schema.SchemaError);
+  expect(() =>
+    encode({ op: GatewayOpcode.Identify, d: { ...base, token: Redacted.make("") } }),
+  ).toThrow(Schema.SchemaError);
+  expect(() =>
+    encode({
+      op: GatewayOpcode.Resume,
+      d: { token: base.token, sessionId: Redacted.make(""), sequence: 7 },
+    }),
+  ).toThrow(Schema.SchemaError);
 });
 
 test("decodes each inbound Gateway opcode and rejects malformed envelopes", () => {
@@ -334,6 +353,32 @@ test("decodes known Gateway entity dispatches", async () => {
   const memberEvent = { guild_id: "3", ...member };
   const messageDelete = { id: "5", channel_id: "2", guild_id: "3" };
 
+  const reactionAdd = {
+    user_id: user.id,
+    channel_id: channel.id,
+    message_id: message.id,
+    guild_id: availableGuild.id,
+    member,
+    emoji: { id: null, name: "🔥" },
+    message_author_id: user.id,
+    burst: false,
+    type: 0,
+  };
+
+  const membersChunk = {
+    guild_id: availableGuild.id,
+    members: [member],
+    chunk_index: 0,
+    chunk_count: 1,
+    presences: [{ user: { id: user.id }, status: "idle" }],
+  };
+
+  const voiceServer = {
+    token: "voice-server-secret",
+    guild_id: availableGuild.id,
+    endpoint: "us-west-123.discord.media",
+  };
+
   const eventFixtures: ReadonlyArray<readonly [string, Schema.Json, GatewayEvent["_tag"]]> = [
     ["READY", ready, "Ready"],
     ["RESUMED", {}, "Resumed"],
@@ -354,11 +399,16 @@ test("decodes known Gateway entity dispatches", async () => {
     ["GUILD_MEMBER_ADD", memberEvent, "GuildMemberAdd"],
     ["GUILD_MEMBER_UPDATE", { guild_id: "3", user, roles: [], nick: null }, "GuildMemberUpdate"],
     ["GUILD_MEMBER_REMOVE", { guild_id: "3", user }, "GuildMemberRemove"],
+    ["GUILD_MEMBERS_CHUNK", membersChunk, "GuildMembersChunk"],
+    ["GUILD_BAN_ADD", { guild_id: "3", user }, "GuildBanAdd"],
+    ["TYPING_START", { channel_id: "2", guild_id: "3", user_id: "1", timestamp: 1 }, "TypingStart"],
     ["MESSAGE_CREATE", message, "MessageCreate"],
     ["MESSAGE_UPDATE", { id: "5", channel_id: "2", edited_timestamp: null }, "MessageUpdate"],
     ["MESSAGE_DELETE", messageDelete, "MessageDelete"],
     ["MESSAGE_DELETE_BULK", { ids: ["5", "8"], channel_id: "2" }, "MessageDeleteBulk"],
+    ["MESSAGE_REACTION_ADD", reactionAdd, "MessageReactionAdd"],
     ["VOICE_STATE_UPDATE", voiceState, "VoiceStateUpdate"],
+    ["VOICE_SERVER_UPDATE", voiceServer, "VoiceServerUpdate"],
     ["PRESENCE_UPDATE", presence, "PresenceUpdate"],
     ["INTERACTION_CREATE", commandInteraction, "InteractionCreate"],
   ];
@@ -368,10 +418,98 @@ test("decodes known Gateway entity dispatches", async () => {
   }
 });
 
+test("decodes newly wired extra dispatches directly into typed GatewayEvent members", async () => {
+  const reactionEvent = await Effect.runPromise(
+    decodeGatewayEvent("MESSAGE_REACTION_ADD", {
+      user_id: user.id,
+      channel_id: channel.id,
+      message_id: message.id,
+      guild_id: availableGuild.id,
+      member,
+      emoji: { id: null, name: "🔥" },
+      message_author_id: user.id,
+      burst: false,
+      type: 0,
+    }),
+  );
+
+  expect(Predicate.isTagged(reactionEvent, "UnknownEvent")).toBe(false);
+  expect(Predicate.isTagged(reactionEvent, "MessageReactionAdd")).toBe(true);
+
+  if (!Predicate.isTagged(reactionEvent, "MessageReactionAdd")) {
+    throw new Error("Expected MessageReactionAdd");
+  }
+
+  expectTypeOf(reactionEvent.data).toEqualTypeOf<MessageReactionAdd>();
+  expect(reactionEvent.data.userId).toBe(Schema.decodeSync(UserId)(user.id));
+  expect(reactionEvent.data.channelId).toBe(Schema.decodeSync(ChannelId)(channel.id));
+  expect(reactionEvent.data.messageId).toBe(Schema.decodeSync(MessageId)(message.id));
+  expect(reactionEvent.data.emoji.name).toBe("🔥");
+
+  const voiceServerEvent = await Effect.runPromise(
+    decodeGatewayEvent("VOICE_SERVER_UPDATE", {
+      token: "voice-server-secret",
+      guild_id: availableGuild.id,
+      endpoint: "us-west-123.discord.media",
+    }),
+  );
+
+  expect(Predicate.isTagged(voiceServerEvent, "UnknownEvent")).toBe(false);
+  expect(Predicate.isTagged(voiceServerEvent, "VoiceServerUpdate")).toBe(true);
+
+  if (!Predicate.isTagged(voiceServerEvent, "VoiceServerUpdate")) {
+    throw new Error("Expected VoiceServerUpdate");
+  }
+
+  expectTypeOf(voiceServerEvent.data).toEqualTypeOf<VoiceServerUpdate>();
+  expect(voiceServerEvent.data.guildId).toBe(Schema.decodeSync(GuildId)(availableGuild.id));
+  expect(voiceServerEvent.data.endpoint).toBe("us-west-123.discord.media");
+  expect(Redacted.isRedacted(voiceServerEvent.data.token)).toBe(true);
+  expect(Redacted.value(voiceServerEvent.data.token)).toBe("voice-server-secret");
+  expect(redactedString(voiceServerEvent.data.token)).toBe("<redacted:VoiceServerToken>");
+
+  const chunkEvent = await Effect.runPromise(
+    decodeGatewayEvent("GUILD_MEMBERS_CHUNK", {
+      guild_id: availableGuild.id,
+      members: [member],
+      chunk_index: 0,
+      chunk_count: 1,
+      presences: [{ user: { id: user.id }, status: "idle" }],
+      nonce: "chunk-1",
+    }),
+  );
+
+  expect(Predicate.isTagged(chunkEvent, "UnknownEvent")).toBe(false);
+  expect(Predicate.isTagged(chunkEvent, "GuildMembersChunk")).toBe(true);
+
+  if (!Predicate.isTagged(chunkEvent, "GuildMembersChunk")) {
+    throw new Error("Expected GuildMembersChunk");
+  }
+
+  expectTypeOf(chunkEvent.data).toEqualTypeOf<GuildMembersChunk>();
+  expect(chunkEvent.data.guildId).toBe(Schema.decodeSync(GuildId)(availableGuild.id));
+  expect(chunkEvent.data.chunkIndex).toBe(0);
+  expect(chunkEvent.data.chunkCount).toBe(1);
+  expect(chunkEvent.data.members[0]?.user?.id).toBe(Schema.decodeSync(UserId)(user.id));
+  expect(chunkEvent.data.presences?.[0]?.status).toBe("idle");
+});
+
 test("maps known fields into domain values and distinguishes absent and null patch fields", async () => {
   const readyEvent = await Effect.runPromise(decodeGatewayEvent("READY", ready));
+
+  if (!Predicate.isTagged(readyEvent, "Ready")) {
+    throw new Error("Expected Ready");
+  }
+
+  expect(Redacted.isRedacted(readyEvent.data.sessionId)).toBe(true);
+  expect(Redacted.value(readyEvent.data.sessionId)).toBe("bot-session");
+  expect(redactedString(readyEvent.data.sessionId)).toBe("<redacted:GatewaySessionId>");
+  expect(
+    JSON.stringify(readyEvent.data, (_, value) =>
+      Predicate.isBigInt(value) ? String(value) : value,
+    ),
+  ).not.toContain("bot-session");
   expect(readyEvent.data).toMatchObject({
-    sessionId: "bot-session",
     resumeGatewayUrl: new URL("wss://gateway.discord.gg"),
     guilds: [{ id: 3n, unavailable: true }],
   });
@@ -447,7 +585,12 @@ test("decodes INTERACTION_CREATE into the typed Interaction union", async () => 
 
   expectTypeOf(event.data).toEqualTypeOf<ApplicationCommandInteraction>();
   expect(event.data.id).toBe(Schema.decodeSync(InteractionId)("9"));
-  expect(event.data.token).toBe("interaction-test");
+  expect(Redacted.isRedacted(event.data.token)).toBe(true);
+  expect(Redacted.value(event.data.token)).toBe("interaction-test");
+  expect(redactedString(event.data.token)).toBe("<redacted:InteractionToken>");
+  expect(
+    JSON.stringify(event.data, (_, value) => (Predicate.isBigInt(value) ? String(value) : value)),
+  ).not.toContain("interaction-test");
   expect(event.data.data.name).toBe("ping");
 });
 
@@ -466,6 +609,8 @@ test("preserves unknown dispatch data and treats malformed known dispatches as d
     ["GUILD_MEMBER_UPDATE", { guild_id: "3", user }],
     ["CHANNEL_CREATE", { ...channel, topic: 42 }],
     ["INTERACTION_CREATE", { id: "9", type: 2 }],
+    ["VOICE_SERVER_UPDATE", { token: "", guild_id: "3", endpoint: null }],
+    ["GUILD_MEMBERS_CHUNK", { guild_id: "3", members: [], chunk_index: 1, chunk_count: 1 }],
   ] as const) {
     const error = await Effect.runPromise(Effect.flip(decodeGatewayEvent(eventName, malformed)));
     expect(error).toBeInstanceOf(GatewayDecodeError);

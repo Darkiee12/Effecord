@@ -2,9 +2,24 @@ import { Schema } from "effect";
 import { ChannelId } from "@/model/channel";
 import { GuildId } from "@/model/guild";
 import { ActivityType, PresenceStatus } from "@/model/presence";
+import { redactedFromValue } from "@/model/redacted";
 import { UserId } from "@/model/user";
 import { GatewayIntents } from "./intents";
 import { GatewayOpcode as Op } from "./opcode";
+
+export const GatewayToken = redactedFromValue(
+  Schema.String.check(Schema.isMinLength(1)),
+  "BotToken",
+);
+
+export type GatewayToken = typeof GatewayToken.Type;
+
+export const GatewaySessionId = redactedFromValue(
+  Schema.String.check(Schema.isMinLength(1)),
+  "GatewaySessionId",
+);
+
+export type GatewaySessionId = typeof GatewaySessionId.Type;
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
@@ -15,7 +30,11 @@ export const GatewayShard = Schema.Tuple([
   Schema.makeFilter(([id, count]) => id < count || "Shard ID must be below the shard count"),
 );
 
-const PresenceData = Schema.Struct({
+export const LargeThreshold = Schema.Int.check(Schema.isBetween({ minimum: 50, maximum: 250 }));
+
+export type LargeThreshold = typeof LargeThreshold.Type;
+
+export const PresenceData = Schema.Struct({
   since: Schema.NullOr(NonNegativeInt),
   activities: Schema.Array(
     Schema.Struct({
@@ -29,19 +48,19 @@ const PresenceData = Schema.Struct({
   afk: Schema.Boolean,
 });
 
+export type PresenceData = typeof PresenceData.Type;
+
 const command = <const OpCode extends number, S extends Schema.Constraint>(op: OpCode, data: S) =>
   Schema.Struct({ op: Schema.Literal(op), d: data });
 
 export const Identify = command(
   Op.Identify,
   Schema.Struct({
-    token: Schema.String,
+    token: GatewayToken,
     properties: Schema.Struct({ os: Schema.String, browser: Schema.String, device: Schema.String }),
     intents: GatewayIntents,
     shard: Schema.optionalKey(GatewayShard),
-    largeThreshold: Schema.optionalKey(
-      Schema.Int.check(Schema.isBetween({ minimum: 50, maximum: 250 })),
-    ),
+    largeThreshold: Schema.optionalKey(LargeThreshold),
     presence: Schema.optionalKey(PresenceData),
   }).pipe(Schema.encodeKeys({ largeThreshold: "large_threshold" })),
 );
@@ -49,8 +68,8 @@ export const Identify = command(
 export const Resume = command(
   Op.Resume,
   Schema.Struct({
-    token: Schema.String,
-    sessionId: Schema.String,
+    token: GatewayToken,
+    sessionId: GatewaySessionId,
     sequence: NonNegativeInt,
   }).pipe(Schema.encodeKeys({ sessionId: "session_id", sequence: "seq" })),
 );

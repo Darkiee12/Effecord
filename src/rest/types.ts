@@ -1,4 +1,4 @@
-import { Array as Arr, Data, Effect, Match, Option, Schema } from "effect";
+import { Array as Arr, Data, Effect, Match, Option, Redacted, Schema } from "effect";
 
 export const HttpMethod = Schema.Literals(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
@@ -52,11 +52,15 @@ export const RateLimit = {
   }),
 };
 
-export type RouteParameter = string | number | bigint;
+export type RouteParameter = string | number | bigint | Redacted.Redacted<string>;
+
+export type RouteEncodedParameter = string | number | bigint;
 
 export type RouteParameters = Readonly<Record<string, RouteParameter>>;
 
-type ParamsKeys<S extends Schema.Codec<RouteParameters, RouteParameters>> = Extract<
+export type RouteEncodedParameters = Readonly<Record<string, RouteEncodedParameter>>;
+
+type ParamsKeys<S extends Schema.Codec<RouteParameters, RouteEncodedParameters>> = Extract<
   keyof Schema.Schema.Type<S>,
   string
 >;
@@ -75,13 +79,15 @@ type PathKeys<P extends string> = P extends `${string}{${infer K}}${infer Rest}`
  * Ensure all URL placeholders are present in the
  * decoded parameter schema.
  */
-type CheckedPath<S extends Schema.Codec<RouteParameters, RouteParameters>, P extends string> =
-  Exclude<PathKeys<P>, ParamsKeys<S>> extends never ? P : never;
+type CheckedPath<
+  S extends Schema.Codec<RouteParameters, RouteEncodedParameters>,
+  P extends string,
+> = Exclude<PathKeys<P>, ParamsKeys<S>> extends never ? P : never;
 
 export interface RouteDefinition<
-  S extends Schema.Codec<RouteParameters, RouteParameters> = Schema.Codec<
+  S extends Schema.Codec<RouteParameters, RouteEncodedParameters> = Schema.Codec<
     RouteParameters,
-    RouteParameters
+    RouteEncodedParameters
   >,
 > {
   readonly params: S;
@@ -108,6 +114,9 @@ export interface Route<Name extends string = string> {
   };
 }
 
+const formatParameter = (value: RouteParameter | undefined): string =>
+  Redacted.isRedacted(value) ? Redacted.value(value) : String(value);
+
 /**
  * Interpolate already-typed route parameters.
  *
@@ -115,7 +124,9 @@ export interface Route<Name extends string = string> {
  * checked when the route is defined.
  */
 const renderPath = <T extends RouteParameters>(pattern: string, params: T): string =>
-  pattern.replace(/\{([^{}]+)\}/g, (_, key: string) => encodeURIComponent(String(params[key])));
+  pattern.replace(/\{([^{}]+)\}/g, (_, key: string) =>
+    encodeURIComponent(formatParameter(params[key])),
+  );
 
 /**
  * Declare a route.
@@ -126,7 +137,7 @@ const renderPath = <T extends RouteParameters>(pattern: string, params: T): stri
  * - Rate-limit major keys exist in the path template.
  */
 const define = <
-  const S extends Schema.Codec<RouteParameters, RouteParameters>,
+  const S extends Schema.Codec<RouteParameters, RouteEncodedParameters>,
   const P extends string,
 >(definition: {
   readonly params: S;
@@ -139,7 +150,7 @@ const define = <
  */
 const named = <
   const Name extends string,
-  const S extends Schema.Codec<RouteParameters, RouteParameters>,
+  const S extends Schema.Codec<RouteParameters, RouteEncodedParameters>,
   const P extends string,
 >(
   name: Name,
@@ -162,7 +173,7 @@ const buildRoute = <const Name extends string>(
 
     Path: () => Option.none<readonly string[]>(),
 
-    Major: ({ keys }) => Option.some(Arr.map(keys, (key) => String(values[key]))),
+    Major: ({ keys }) => Option.some(Arr.map(keys, (key) => formatParameter(values[key]))),
   });
 
   return {

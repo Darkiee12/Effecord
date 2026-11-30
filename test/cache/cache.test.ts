@@ -19,19 +19,28 @@ import { TestClock } from "effect/testing";
 
 import { DiscordCache } from "@/cache/client";
 import {
+  type CachedChannel,
+  type CachedGuild,
   DiscordCacheDrivers,
   makeMemoryCacheDrivers,
   memoryDriver,
   memoryParentDriver,
 } from "@/cache/driver";
-import { resolveCacheSettings, type CacheOptions } from "@/cache/settings";
+import {
+  InvalidCacheOptionsError,
+  resolveCacheSettings,
+  type CacheOptions,
+  type GuildCachePolicyOptions,
+} from "@/cache/settings";
 import { channelGuild } from "@/cache/updater";
 import { DiscordGateway, type GatewayDispatch } from "@/gateway/client";
 import { ChannelId, GatewayChannel } from "@/model/channel";
+import { EmojiId } from "@/model/emoji";
 import { decodeGatewayEvent } from "@/model/gateway";
 import { GuildId } from "@/model/guild";
 import { MessageId } from "@/model/message";
 import { RoleId } from "@/model/role";
+import { StickerId } from "@/model/sticker";
 import { UserId } from "@/model/user";
 import { DISCORD_API_URL, DiscordRest } from "@/rest/client";
 import { gatewayReady } from "../gateway/fixtures";
@@ -276,7 +285,10 @@ test("memory drivers keep FIFO insert order, expire at the TTL boundary, and iso
 test("Ready and guild snapshots hydrate nested entities and distinguish outage from removal", async () => {
   await run(
     Effect.gen(function* () {
-      const { cache, emit } = yield* launch({ maxMessagesPerChannel: 2, cachePresences: true });
+      const { cache, emit } = yield* launch({
+        defaultGuild: { messages: { maxEntries: 2 }, presences: true },
+      });
+
       yield* emit("READY", { ...gatewayReady, guilds: [{ id: guild.id, unavailable: true }] });
       expect(Option.getOrThrow(yield* cache.getUser(botId)).username).toBe(
         gatewayReady.user.username,
@@ -349,7 +361,7 @@ test("Ready and guild snapshots hydrate nested entities and distinguish outage f
 test("message cache merges patches, evicts oldest messages, and drops a channel's thread messages", async () => {
   await run(
     Effect.gen(function* () {
-      const { cache, emit } = yield* launch({ maxMessagesPerChannel: 2 });
+      const { cache, emit } = yield* launch({ defaultGuild: { messages: { maxEntries: 2 } } });
       yield* emit("CHANNEL_CREATE", channel);
       yield* emit("CHANNEL_UPDATE", { ...channel, name: "renamed-channel" });
       expect(Option.getOrThrow(yield* cache.getChannel(channelId))).toMatchObject({
@@ -398,10 +410,22 @@ test("message cache merges patches, evicts oldest messages, and drops a channel'
   );
 });
 
-test("guild removal drops younger messages even after their channel metadata expires", async () => {
+test("guild removal drops younger messages even after custom TTL channel metadata expires", async () => {
   await run(
     Effect.gen(function* () {
-      const { cache, emit } = yield* launch({ maxMessagesPerChannel: 2, ttlMillis: 100 });
+      const options: CacheOptions = {
+        defaultGuild: { messages: { maxEntries: 2, ttl: "100 millis" } },
+      };
+
+      const settings = yield* resolveCacheSettings(options);
+      const baseDrivers = yield* makeMemoryCacheDrivers(settings);
+
+      const drivers = Layer.succeed(DiscordCacheDrivers, {
+        ...baseDrivers,
+        channels: yield* memoryDriver<ChannelId, CachedChannel>({ ttlMillis: 100 }),
+      });
+
+      const { cache, emit } = yield* launch(options, drivers);
       yield* emit("GUILD_CREATE", guild);
       yield* TestClock.adjust(60);
       yield* emit("MESSAGE_CREATE", message);
@@ -417,10 +441,27 @@ test("guild removal drops younger messages even after their channel metadata exp
   );
 });
 
-test("channel deletion and a fresh Ready clear child entries younger than expired metadata", async () => {
+test("channel deletion and a fresh Ready clear child entries younger than custom expired metadata", async () => {
   await run(
     Effect.gen(function* () {
-      const { cache, emit } = yield* launch({ maxMessagesPerChannel: 2, ttlMillis: 100 });
+      const options: CacheOptions = {
+        defaultGuild: {
+          messages: { maxEntries: 2, ttl: "100 millis" },
+          members: { ttl: "100 millis" },
+          voiceStates: { ttl: "100 millis" },
+        },
+      };
+
+      const settings = yield* resolveCacheSettings(options);
+      const baseDrivers = yield* makeMemoryCacheDrivers(settings);
+
+      const drivers = Layer.succeed(DiscordCacheDrivers, {
+        ...baseDrivers,
+        guilds: yield* memoryDriver<GuildId, CachedGuild>({ ttlMillis: 100 }),
+        channels: yield* memoryDriver<ChannelId, CachedChannel>({ ttlMillis: 100 }),
+      });
+
+      const { cache, emit } = yield* launch(options, drivers);
       yield* emit("GUILD_CREATE", guild);
       yield* TestClock.adjust(60);
       yield* emit("MESSAGE_CREATE", { ...message, channel_id: thread.id });
@@ -448,7 +489,7 @@ test("user updates refresh profiles without treating webhook authors as Discord 
   const webhook = { ...user, id: webhookId.toString(), username: "Webhook" };
   await run(
     Effect.gen(function* () {
-      const { cache, emit } = yield* launch({ maxMessagesPerChannel: 2 });
+      const { cache, emit } = yield* launch({ defaultGuild: { messages: { maxEntries: 2 } } });
       yield* emit("MESSAGE_CREATE", message);
       yield* emit("USER_UPDATE", { ...user, username: "updated-member" });
       expect(Option.getOrThrow(yield* cache.getUser(userId)).username).toBe("updated-member");
@@ -476,7 +517,7 @@ test("user updates refresh profiles without treating webhook authors as Discord 
 test("voice disconnects and member removal evict related state", async () => {
   await run(
     Effect.gen(function* () {
-      const { cache, emit } = yield* launch({ cachePresences: true });
+      const { cache, emit } = yield* launch({ defaultGuild: { presences: true } });
       yield* emit("GUILD_MEMBER_ADD", { ...member, guild_id: guild.id });
       yield* emit("VOICE_STATE_UPDATE", voice);
       yield* emit("PRESENCE_UPDATE", presence);
@@ -498,11 +539,12 @@ test("entity cache settings disable storage on snapshots and individual events",
   await run(
     Effect.gen(function* () {
       const { cache, emit } = yield* launch({
-        cacheMembers: false,
-        cacheVoiceStates: false,
-        cachePresences: false,
-        cacheMessages: false,
-        maxMessagesPerChannel: 10,
+        defaultGuild: {
+          members: false,
+          voiceStates: false,
+          presences: false,
+          messages: { enabled: false, maxEntries: 10 },
+        },
       });
 
       yield* emit("GUILD_CREATE", guild);
@@ -642,7 +684,7 @@ test("dispatch gaps clear stale entries and cache scope closure stops its subscr
       const scope = yield* Scope.make();
 
       const { cache, emit, stopped } = yield* Scope.provide(scope)(
-        launch({ maxMessagesPerChannel: 2 }),
+        launch({ defaultGuild: { messages: { maxEntries: 2 } } }),
       );
 
       yield* emit("GUILD_CREATE", guild);
@@ -685,4 +727,427 @@ test("channelGuild extracts guild ids as Option across known, obfuscated, unknow
     Option.none(),
   );
   expect(channelGuild(decodeChannel({ id: channel.id, type: 1 }))).toEqual(Option.none());
+});
+
+test("structural stores survive while volatile stores expire on independent TTLs", async () => {
+  await run(
+    Effect.gen(function* () {
+      const { cache, emit } = yield* launch({
+        users: { ttl: "100 millis" },
+        defaultGuild: {
+          members: { ttl: "100 millis" },
+          messages: { maxEntries: 5, ttl: "50 millis" },
+          voiceStates: { ttl: "100 millis" },
+          presences: { ttl: "100 millis" },
+        },
+      });
+
+      yield* emit("GUILD_CREATE", guild);
+      yield* emit("MESSAGE_CREATE", message);
+
+      yield* TestClock.adjust(50);
+      expect(yield* cache.getMessage(channelId, messageId)).toEqual(Option.none());
+      expect(Option.isSome(yield* cache.getMember(guildId, userId))).toBe(true);
+      expect(Option.isSome(yield* cache.getGuild(guildId))).toBe(true);
+      expect(Option.isSome(yield* cache.getChannel(channelId))).toBe(true);
+      expect(Option.isSome(yield* cache.getRole(guildId, roleId))).toBe(true);
+
+      yield* TestClock.adjust(50);
+      expect(yield* cache.getMember(guildId, userId)).toEqual(Option.none());
+      expect(yield* cache.getVoiceState(guildId, userId)).toEqual(Option.none());
+      expect(yield* cache.getPresence(guildId, userId)).toEqual(Option.none());
+      expect(yield* cache.getUser(userId)).toEqual(Option.none());
+      expect(Option.isSome(yield* cache.getGuild(guildId))).toBe(true);
+      expect(Option.isSome(yield* cache.getChannel(channelId))).toBe(true);
+      expect(Option.isSome(yield* cache.getRole(guildId, roleId))).toBe(true);
+    }),
+  );
+});
+
+test("per-guild priority overrides, dynamic resolver, and DM message policies isolate limits and TTLs", async () => {
+  const vipGuildId = Schema.decodeSync(GuildId)("4");
+  const vipChannelId = Schema.decodeSync(ChannelId)("40");
+  const dmChannelId = Schema.decodeSync(ChannelId)("41");
+  const dynamicGuildId = Schema.decodeSync(GuildId)("5");
+  const dynamicChannelId = Schema.decodeSync(ChannelId)("50");
+
+  const standardTier: GuildCachePolicyOptions = {
+    messages: { maxEntries: 1, ttl: "100 millis" },
+    presences: false,
+  };
+
+  const priorityTier: GuildCachePolicyOptions = {
+    messages: { maxEntries: 3, ttl: "500 millis" },
+    presences: true,
+  };
+
+  await run(
+    Effect.gen(function* () {
+      const { cache, emit } = yield* launch({
+        defaultGuild: standardTier,
+        guildOverrides: [[vipGuildId, priorityTier]],
+        resolveGuildPolicy: (id) =>
+          id === dynamicGuildId ? Option.some({ messages: { maxEntries: 2 } }) : Option.none(),
+        dmMessages: { maxEntries: 1, ttl: "200 millis" },
+      });
+
+      yield* emit("GUILD_CREATE", guild);
+      yield* emit("GUILD_CREATE", {
+        ...guild,
+        id: vipGuildId.toString(),
+        channels: [{ ...channel, id: vipChannelId.toString(), guild_id: vipGuildId.toString() }],
+        threads: [],
+        voice_states: [],
+        presences: [{ ...presence, guild_id: vipGuildId.toString() }],
+      });
+
+      expect(yield* cache.getPresence(guildId, userId)).toEqual(Option.none());
+      expect(Option.isSome(yield* cache.getPresence(vipGuildId, userId))).toBe(true);
+
+      yield* emit("MESSAGE_CREATE", message);
+      yield* emit("MESSAGE_CREATE", { ...message, id: nextId.toString() });
+      expect(yield* cache.getMessage(channelId, messageId)).toEqual(Option.none());
+      expect(Option.isSome(yield* cache.getMessage(channelId, nextId))).toBe(true);
+
+      yield* emit("MESSAGE_CREATE", {
+        ...message,
+        id: messageId.toString(),
+        channel_id: vipChannelId.toString(),
+        guild_id: vipGuildId.toString(),
+      });
+      yield* emit("MESSAGE_CREATE", {
+        ...message,
+        id: nextId.toString(),
+        channel_id: vipChannelId.toString(),
+        guild_id: vipGuildId.toString(),
+      });
+      yield* emit("MESSAGE_CREATE", {
+        ...message,
+        id: lastId.toString(),
+        channel_id: vipChannelId.toString(),
+        guild_id: vipGuildId.toString(),
+      });
+
+      expect(Option.isSome(yield* cache.getMessage(vipChannelId, messageId))).toBe(true);
+      expect(Option.isSome(yield* cache.getMessage(vipChannelId, nextId))).toBe(true);
+      expect(Option.isSome(yield* cache.getMessage(vipChannelId, lastId))).toBe(true);
+
+      yield* emit("MESSAGE_CREATE", {
+        ...message,
+        id: messageId.toString(),
+        channel_id: dynamicChannelId.toString(),
+        guild_id: dynamicGuildId.toString(),
+      });
+      yield* emit("MESSAGE_CREATE", {
+        ...message,
+        id: nextId.toString(),
+        channel_id: dynamicChannelId.toString(),
+        guild_id: dynamicGuildId.toString(),
+      });
+      expect(Option.isSome(yield* cache.getMessage(dynamicChannelId, messageId))).toBe(true);
+      expect(Option.isSome(yield* cache.getMessage(dynamicChannelId, nextId))).toBe(true);
+
+      const { guild_id: _omittedGuildId, ...dmMessage } = message;
+      yield* emit("MESSAGE_CREATE", {
+        ...dmMessage,
+        id: messageId.toString(),
+        channel_id: dmChannelId.toString(),
+      });
+      expect(Option.isSome(yield* cache.getMessage(dmChannelId, messageId))).toBe(true);
+
+      yield* TestClock.adjust(100);
+      expect(yield* cache.getMessage(channelId, nextId)).toEqual(Option.none());
+      expect(Option.isSome(yield* cache.getMessage(vipChannelId, messageId))).toBe(true);
+      expect(Option.isSome(yield* cache.getMessage(dynamicChannelId, messageId))).toBe(true);
+      expect(Option.isSome(yield* cache.getMessage(dmChannelId, messageId))).toBe(true);
+
+      yield* TestClock.adjust(100);
+      expect(yield* cache.getMessage(dmChannelId, messageId)).toEqual(Option.none());
+      expect(Option.isSome(yield* cache.getMessage(vipChannelId, messageId))).toBe(true);
+
+      yield* TestClock.adjust(300);
+      expect(yield* cache.getMessage(vipChannelId, messageId)).toEqual(Option.none());
+      expect(Option.isSome(yield* cache.getMessage(dynamicChannelId, messageId))).toBe(true);
+    }),
+  );
+});
+
+test("live setGuildPolicy and resetGuildPolicy promote, downgrade, purge, and validate options", async () => {
+  await run(
+    Effect.gen(function* () {
+      const { cache, emit } = yield* launch({
+        defaultGuild: {
+          messages: false,
+          presences: false,
+          members: { maxEntries: 1 },
+        },
+      });
+
+      yield* emit("GUILD_CREATE", guild);
+      yield* emit("MESSAGE_CREATE", message);
+      expect(yield* cache.getMessage(channelId, messageId)).toEqual(Option.none());
+      expect(yield* cache.getPresence(guildId, userId)).toEqual(Option.none());
+
+      yield* cache.setGuildPolicy(guildId, {
+        messages: { maxEntries: 3, ttl: "10 seconds" },
+        presences: true,
+        members: true,
+      });
+
+      const upgraded = yield* cache.getGuildPolicy(guildId);
+      expect(upgraded.messages.maxEntries).toBe(3);
+      expect(upgraded.members.maxEntries).toBe(Infinity);
+      expect(upgraded.presences.enabled).toBe(true);
+
+      yield* emit("MESSAGE_CREATE", message);
+      yield* emit("MESSAGE_CREATE", { ...message, id: nextId.toString() });
+      yield* emit("PRESENCE_UPDATE", presence);
+      expect(Option.isSome(yield* cache.getMessage(channelId, messageId))).toBe(true);
+      expect(Option.isSome(yield* cache.getMessage(channelId, nextId))).toBe(true);
+      expect(Option.isSome(yield* cache.getPresence(guildId, userId))).toBe(true);
+
+      yield* cache.setGuildPolicy(guildId, {
+        messages: { maxEntries: 1 },
+        presences: false,
+      });
+
+      expect(yield* cache.getPresence(guildId, userId)).toEqual(Option.none());
+      expect(yield* cache.getMessage(channelId, messageId)).toEqual(Option.none());
+      expect(Option.isSome(yield* cache.getMessage(channelId, nextId))).toBe(true);
+
+      yield* cache.resetGuildPolicy(guildId);
+      expect(yield* cache.getMessage(channelId, nextId)).toEqual(Option.none());
+
+      const invalidLimit = yield* cache
+        .setGuildPolicy(guildId, { messages: { maxEntries: -1 } })
+        .pipe(Effect.flip);
+
+      expect(invalidLimit).toBeInstanceOf(InvalidCacheOptionsError);
+
+      const invalidTtl = yield* cache
+        .setGuildPolicy(guildId, { messages: { ttl: "0 millis" } })
+        .pipe(Effect.flip);
+
+      expect(invalidTtl).toBeInstanceOf(InvalidCacheOptionsError);
+    }),
+  );
+});
+
+test("bot self member and user stay pinned while users cache preserves LRU recency", async () => {
+  const user2Id = Schema.decodeSync(UserId)("20");
+  const user3Id = Schema.decodeSync(UserId)("21");
+  const user2 = { ...user, id: user2Id.toString(), username: "second" };
+  const user3 = { ...user, id: user3Id.toString(), username: "third" };
+
+  await run(
+    Effect.gen(function* () {
+      const { cache, emit } = yield* launch({
+        users: { maxEntries: 3 },
+        defaultGuild: {
+          members: { maxEntries: 2 },
+        },
+      });
+
+      yield* emit("READY", { ...gatewayReady, guilds: [{ id: guild.id, unavailable: true }] });
+      yield* emit("GUILD_CREATE", {
+        ...guild,
+        members: [{ ...member, user: gatewayReady.user, nick: "bot-nick" }, member],
+      });
+
+      expect(Option.getOrThrow(yield* cache.getUser(userId)).username).toBe(user.username);
+
+      yield* emit("GUILD_MEMBER_ADD", { ...member, guild_id: guild.id, user: user2 });
+      expect(Option.getOrThrow(yield* cache.getMember(guildId, botId)).nick).toBe("bot-nick");
+      expect(yield* cache.getMember(guildId, userId)).toEqual(Option.none());
+      expect(Option.isSome(yield* cache.getMember(guildId, user2Id))).toBe(true);
+
+      expect(Option.isSome(yield* cache.getUser(userId))).toBe(true);
+      yield* emit("USER_UPDATE", user3);
+
+      expect(Option.isSome(yield* cache.getUser(botId))).toBe(true);
+      expect(Option.isSome(yield* cache.getUser(userId))).toBe(true);
+      expect(Option.isSome(yield* cache.getUser(user3Id))).toBe(true);
+      expect(yield* cache.getUser(user2Id)).toEqual(Option.none());
+    }),
+  );
+});
+
+test("GuildMembersChunk, ThreadListSync, GuildEmojisUpdate, and GuildStickersUpdate update cache and respect policies", async () => {
+  const user2Id = Schema.decodeSync(UserId)("20");
+  const user2 = { ...user, id: user2Id.toString(), username: "chunk-second" };
+  const secondThreadId = Schema.decodeSync(ChannelId)("61");
+  const secondThread = { ...thread, id: secondThreadId.toString(), name: "synced-second" };
+  const emojiId = Schema.decodeSync(EmojiId)("70");
+  const stickerId = Schema.decodeSync(StickerId)("71");
+  const disabledGuildId = Schema.decodeSync(GuildId)("72");
+  const disabledThreadId = Schema.decodeSync(ChannelId)("73");
+
+  const disabledThread = {
+    ...thread,
+    id: disabledThreadId.toString(),
+    guild_id: disabledGuildId.toString(),
+    name: "disabled-thread",
+  };
+
+  const emojiWire = { id: emojiId.toString(), name: "sparkles", animated: true, roles: [role.id] };
+
+  const stickerWire = {
+    id: stickerId.toString(),
+    name: "Wave",
+    description: null,
+    tags: "wave",
+    type: 2,
+    format_type: 1,
+    guild_id: guild.id,
+  };
+
+  await run(
+    Effect.gen(function* () {
+      const { cache, emit } = yield* launch({
+        defaultGuild: { presences: true },
+        guildOverrides: [[disabledGuildId, { channels: false, members: false, presences: false }]],
+      });
+
+      yield* emit("GUILD_CREATE", {
+        ...guild,
+        members: [],
+        threads: [],
+        presences: [],
+      });
+
+      yield* emit("GUILD_MEMBER_ADD", { ...member, guild_id: guild.id, nick: "existing-nick" });
+
+      yield* emit("GUILD_MEMBERS_CHUNK", {
+        guild_id: guild.id,
+        members: [
+          {
+            user: { ...user, username: "chunked-member" },
+            roles: [],
+            deaf: false,
+            mute: false,
+            flags: 0,
+          },
+          {
+            user: user2,
+            roles: [role.id],
+            joined_at: timestamp,
+            deaf: false,
+            mute: false,
+            flags: 0,
+            nick: "second-nick",
+          },
+        ],
+        chunk_index: 0,
+        chunk_count: 1,
+        presences: [
+          { guild_id: guild.id, user: { id: user.id }, status: "idle" },
+          { guild_id: guild.id, user: { id: user2.id }, status: "dnd" },
+        ],
+      });
+
+      expect(Option.getOrThrow(yield* cache.getMember(guildId, userId))).toMatchObject({
+        nick: "existing-nick",
+        roles: [],
+      });
+      expect(Option.getOrThrow(yield* cache.getMember(guildId, user2Id))).toMatchObject({
+        nick: "second-nick",
+        roles: [roleId],
+      });
+      expect(Option.getOrThrow(yield* cache.getUser(userId)).username).toBe("chunked-member");
+      expect(Option.getOrThrow(yield* cache.getUser(user2Id)).username).toBe("chunk-second");
+      expect(Option.getOrThrow(yield* cache.getPresence(guildId, userId)).status).toBe("idle");
+      expect(Option.getOrThrow(yield* cache.getPresence(guildId, user2Id)).status).toBe("dnd");
+
+      yield* emit("THREAD_LIST_SYNC", {
+        guild_id: guild.id,
+        threads: [{ ...thread, name: "synced-thread" }, secondThread],
+        members: [],
+      });
+
+      expect(Option.getOrThrow(yield* cache.getChannel(threadId))).toMatchObject({
+        name: "synced-thread",
+      });
+      expect(Option.getOrThrow(yield* cache.getChannel(secondThreadId))).toMatchObject({
+        name: "synced-second",
+      });
+
+      yield* emit("GUILD_EMOJIS_UPDATE", { guild_id: guild.id, emojis: [emojiWire] });
+      const afterEmojis = Option.getOrThrow(yield* cache.getGuild(guildId));
+      expect(afterEmojis.guild?.name).toBe(guild.name);
+      expect(afterEmojis.guild?.emojis).toEqual([
+        { id: emojiId, name: "sparkles", animated: true, roles: [roleId] },
+      ]);
+
+      yield* emit("GUILD_STICKERS_UPDATE", { guild_id: guild.id, stickers: [stickerWire] });
+      const afterStickers = Option.getOrThrow(yield* cache.getGuild(guildId));
+      expect(afterStickers.guild?.emojis).toHaveLength(1);
+      expect(afterStickers.guild?.stickers).toMatchObject([
+        { id: stickerId, name: "Wave", guildId },
+      ]);
+
+      yield* emit("MESSAGE_REACTION_ADD", {
+        user_id: user.id,
+        channel_id: channel.id,
+        message_id: message.id,
+        guild_id: guild.id,
+        emoji: { id: null, name: "🔥" },
+        burst: false,
+        type: 0,
+      });
+      yield* emit("VOICE_SERVER_UPDATE", {
+        token: "voice-token",
+        guild_id: guild.id,
+        endpoint: null,
+      });
+
+      yield* emit("GUILD_MEMBERS_CHUNK", {
+        guild_id: disabledGuildId.toString(),
+        members: [{ ...member, user: user2 }],
+        chunk_index: 0,
+        chunk_count: 1,
+        presences: [
+          { guild_id: disabledGuildId.toString(), user: { id: user2.id }, status: "online" },
+        ],
+      });
+      expect(yield* cache.getMember(disabledGuildId, user2Id)).toEqual(Option.none());
+      expect(yield* cache.getPresence(disabledGuildId, user2Id)).toEqual(Option.none());
+      expect(Option.getOrThrow(yield* cache.getUser(user2Id)).username).toBe("chunk-second");
+
+      yield* emit("THREAD_LIST_SYNC", {
+        guild_id: disabledGuildId.toString(),
+        threads: [disabledThread],
+        members: [],
+      });
+      expect(yield* cache.getChannel(disabledThreadId)).toEqual(Option.none());
+
+      yield* emit("GUILD_DELETE", { id: guild.id });
+      expect(yield* cache.getChannel(threadId)).toEqual(Option.none());
+      expect(yield* cache.getChannel(secondThreadId)).toEqual(Option.none());
+    }),
+  );
+
+  await run(
+    Effect.gen(function* () {
+      const { cache, emit } = yield* launch({
+        guilds: false,
+        users: false,
+        defaultGuild: { members: true, presences: false },
+      });
+
+      yield* emit("GUILD_MEMBERS_CHUNK", {
+        guild_id: guild.id,
+        members: [member],
+        chunk_index: 0,
+        chunk_count: 1,
+        presences: [presence],
+      });
+      expect(Option.getOrThrow(yield* cache.getMember(guildId, userId)).nick).toBe(member.nick);
+      expect(yield* cache.getUser(userId)).toEqual(Option.none());
+      expect(yield* cache.getPresence(guildId, userId)).toEqual(Option.none());
+
+      yield* emit("GUILD_EMOJIS_UPDATE", { guild_id: guild.id, emojis: [emojiWire] });
+      yield* emit("GUILD_STICKERS_UPDATE", { guild_id: guild.id, stickers: [stickerWire] });
+      expect(yield* cache.getGuild(guildId)).toEqual(Option.none());
+    }),
+  );
 });

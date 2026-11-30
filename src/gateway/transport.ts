@@ -2,6 +2,7 @@ import { Context, Effect, Layer, Predicate } from "effect";
 import { Socket } from "effect/socket";
 
 import type { GatewayUrl } from "@/model/gateway/url";
+import type { GatewayCompression } from "./compression";
 import { GatewaySocketError } from "./error";
 
 export class GatewayTransport extends Context.Service<
@@ -29,10 +30,15 @@ export class GatewayTransport extends Context.Service<
   );
 }
 
-export const formatGatewayUrl = (base: GatewayUrl): string => {
+export const formatGatewayUrl = (
+  base: GatewayUrl,
+  compression: GatewayCompression = "none",
+): string => {
   const url = new URL(base);
   url.searchParams.set("v", "10");
   url.searchParams.set("encoding", "json");
+
+  if (compression !== "none") url.searchParams.set("compress", compression);
 
   return url.href;
 };

@@ -4,12 +4,7 @@ import { ChannelId, ForumTagId } from "@/model/channel";
 import { AllowedMentions, Embed, MessageComponent, MessageFlags } from "@/model/message";
 import { DataUri, PartialAttachment, UploadAttachment } from "./common";
 
-export const WebhookToken = Schema.String.check(
-  Schema.isMinLength(1),
-  Schema.makeFilter((token) => token.isWellFormed() || "Expected valid Unicode"),
-);
-
-export type WebhookToken = typeof WebhookToken.Type;
+export { WebhookToken } from "@/model/webhook";
 
 /**
  * JSON request body for `PATCH /webhooks/{webhook.id}`.

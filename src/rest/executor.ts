@@ -1,4 +1,4 @@
-import { Duration, Effect, Option, Predicate, Redacted, Schedule, Schema } from "effect";
+import { Data, Duration, Effect, Option, Predicate, Redacted, Schedule, Schema } from "effect";
 import { type HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { apiError, decodeErrorBody, failFromResponse } from "./error";
@@ -9,6 +9,45 @@ import type { Request } from "./request";
 export const DISCORD_API_URL = "https://discord.com/api/v10";
 
 export const DISCORD_USER_AGENT = "DiscordBot (https://github.com/Darkiee12/Effecord, 0.1.0)";
+
+export class InvalidRestOptionsError extends Data.TaggedError("InvalidRestOptionsError")<{
+  readonly field: string;
+  readonly message: string;
+}> {}
+
+export interface RestExecutorOptions {
+  /** Override the Discord REST API base URL (e.g. a shared HTTP proxy). */
+  readonly baseUrl?: string;
+}
+
+const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, "");
+
+export const resolveBaseUrl = (
+  input: Option.Option<string>,
+): Effect.Effect<string, InvalidRestOptionsError> =>
+  Option.match(input, {
+    onNone: () => Effect.succeed(DISCORD_API_URL),
+    onSome: (raw) =>
+      Effect.try({
+        try: () => new URL(raw),
+        catch: () =>
+          new InvalidRestOptionsError({
+            field: "baseUrl",
+            message: "Expected baseUrl to be a valid http or https URL",
+          }),
+      }).pipe(
+        Effect.flatMap((parsed) =>
+          parsed.protocol === "http:" || parsed.protocol === "https:"
+            ? Effect.succeed(stripTrailingSlashes(raw))
+            : Effect.fail(
+                new InvalidRestOptionsError({
+                  field: "baseUrl",
+                  message: "Expected baseUrl protocol to be http or https",
+                }),
+              ),
+        ),
+      ),
+  });
 
 const maxDuration = (
   first: Option.Option<Duration.Duration>,
@@ -35,10 +74,13 @@ const make = (
   http: HttpClient.HttpClient,
   token: Redacted.Redacted<string>,
   coordinator: RateLimitCoordinator,
+  options: RestExecutorOptions = {},
 ) => {
+  const baseUrl = stripTrailingSlashes(options.baseUrl ?? DISCORD_API_URL);
+
   const send = (request: Request) => {
     const base = request.http.pipe(
-      HttpClientRequest.prependUrl(DISCORD_API_URL),
+      HttpClientRequest.prependUrl(baseUrl),
       HttpClientRequest.acceptJson,
       HttpClientRequest.setHeader("User-Agent", DISCORD_USER_AGENT),
     );

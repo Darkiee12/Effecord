@@ -13,12 +13,7 @@ import {
 } from "@/model/message";
 import { PartialAttachment, UploadAttachment } from "./common";
 
-export const InteractionToken = Schema.String.check(
-  Schema.isMinLength(1),
-  Schema.makeFilter((token) => token.isWellFormed() || "Expected valid Unicode"),
-);
-
-export type InteractionToken = typeof InteractionToken.Type;
+export { InteractionToken } from "@/model/interaction";
 
 /**
  * Query parameters for `POST /interactions/{interaction.id}/{interaction.token}/callback`.

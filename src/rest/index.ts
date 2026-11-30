@@ -5,7 +5,14 @@ export {
   type ChannelEditedMap,
 } from "./channel-ops";
 
-export { DISCORD_API_URL, DiscordRest, type MessageUpload } from "./client";
+export {
+  DISCORD_API_URL,
+  DiscordRest,
+  InvalidRestOptionsError,
+  type DiscordRestOptions,
+  type MessageUpload,
+  type RestExecutorOptions,
+} from "./client";
 
 export {
   Endpoint,
@@ -36,8 +43,10 @@ export { DiscordApiError, DiscordErrorBody } from "./error";
 export { DiscordRateLimitCoordinator } from "@/rest/ratelimiter";
 
 export {
+  InvalidGlobalRateLimitError,
   InvalidRequestLimitError,
   type RateLimitCoordinator,
+  type RateLimitCoordinatorOptions,
 } from "@/rest/ratelimiter/coordinator";
 
 export {

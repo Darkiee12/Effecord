@@ -14,7 +14,8 @@ import { Presence } from "@/model/presence";
 import { Role, RoleId } from "@/model/role";
 import { User } from "@/model/user";
 import { VoiceState } from "@/model/voice";
-import { GatewayShard } from "./commands";
+import { GatewaySessionId, GatewayShard } from "./commands";
+import { gatewayExtraEventDecoders } from "./event-payloads";
 import { GatewayUrl } from "./url";
 
 const UnavailableGuild = Schema.Struct({ id: GuildId, unavailable: Schema.Literal(true) });
@@ -24,7 +25,7 @@ export const Ready = Schema.Struct({
   v: Schema.Int,
   user: User,
   guilds: Schema.Array(UnavailableGuild),
-  sessionId: Schema.String.check(Schema.isMinLength(1)),
+  sessionId: GatewaySessionId,
   resumeGatewayUrl: GatewayUrl,
   shard: Schema.optionalKey(GatewayShard),
   application: Schema.Struct({
@@ -99,6 +100,7 @@ const events = {
   PRESENCE_UPDATE: dispatch("PresenceUpdate", Presence),
   USER_UPDATE: dispatch("UserUpdate", User),
   INTERACTION_CREATE: dispatch("InteractionCreate", Interaction),
+  ...gatewayExtraEventDecoders,
 };
 
 type EventName = keyof typeof events;

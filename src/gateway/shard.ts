@@ -28,7 +28,9 @@ import {
   type GatewayIntentBitSet,
   type GatewayOutbound,
   type GatewayUrl,
+  type PresenceData,
 } from "@/model/gateway";
+import { makeGatewayDecompressor, type GatewayCompression } from "./compression";
 import {
   type GatewayDiscoveryError,
   GatewayFatalClose,
@@ -50,6 +52,9 @@ export interface ShardOptions {
   readonly url: GatewayUrl;
   readonly token: Redacted.Redacted<string>;
   readonly intents: GatewayIntentBitSet;
+  readonly presence?: PresenceData;
+  readonly largeThreshold?: number;
+  readonly compression?: GatewayCompression;
   readonly identify: (
     write: Effect.Effect<void, SendFailure>,
   ) => Effect.Effect<void, SendFailure | GatewayDiscoveryError>;
@@ -68,7 +73,6 @@ interface PendingCommand {
 const OUTBOUND_LIMIT = 120;
 const OUTBOUND_WINDOW = 60_000;
 const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
 const encodeOutbound = Schema.encodeEffect(GatewayOutboundJson);
 const decodeFrame = Schema.decodeEffect(GatewayFrameJson);
 
@@ -116,6 +120,7 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
   const supervisor = yield* FiberHandle.make<never, GatewayFatalClose | GatewayDiscoveryError>();
   const started = yield* Deferred.make<void>();
   const id = options.id;
+  const compression = options.compression ?? "none";
 
   let activeSend: Option.Option<(command: GatewayCommand) => Effect.Effect<void, SendFailure>> =
     Option.none();
@@ -139,6 +144,7 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
             onNone: () => options.url,
             onSome: (current) => current.resumeUrl,
           }),
+          compression,
         );
 
         const socket = yield* transport.connect(url);
@@ -148,6 +154,7 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
           Effect.catchDefect((cause) => Effect.fail(new GatewaySocketError({ cause }))),
         );
 
+        const decompressor = yield* makeGatewayDecompressor(compression);
         const writer = yield* socket.writer;
         const write = yield* makeWriter(id, writer);
         const hello = yield* Deferred.make<number>();
@@ -208,10 +215,13 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
             const frames = yield* reader.pull.pipe(Effect.mapError(socketError));
 
             for (const frame of frames) {
-              const decoded = yield* Effect.try({
-                try: () => (Predicate.isString(frame) ? frame : decoder.decode(frame)),
-                catch: (cause) => new GatewaySocketError({ cause }),
-              }).pipe(Effect.flatMap(decodeFrame), Effect.option);
+              const text = yield* decompressor
+                .decode(frame)
+                .pipe(Effect.mapError((cause) => new GatewaySocketError({ cause })));
+
+              if (Option.isNone(text)) continue;
+
+              const decoded = yield* decodeFrame(text.value).pipe(Effect.option);
 
               if (Option.isNone(decoded)) {
                 yield* Effect.logWarning("Invalid Discord Gateway frame").pipe(
@@ -300,7 +310,7 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
                   write({
                     op: Op.Resume,
                     d: {
-                      token: Redacted.value(options.token),
+                      token: options.token,
                       sessionId: current.sessionId,
                       sequence: current.sequence,
                     },
@@ -310,7 +320,7 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
                     write({
                       op: Op.Identify,
                       d: {
-                        token: Redacted.value(options.token),
+                        token: options.token,
                         properties: {
                           os: typeof process !== "undefined" ? process.platform : "unknown",
                           browser: "effecord",
@@ -318,6 +328,14 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
                         },
                         intents: options.intents,
                         shard: [id, options.count],
+                        ...Option.match(Option.fromUndefinedOr(options.largeThreshold), {
+                          onNone: () => ({}),
+                          onSome: (largeThreshold) => ({ largeThreshold }),
+                        }),
+                        ...Option.match(Option.fromUndefinedOr(options.presence), {
+                          onNone: () => ({}),
+                          onSome: (presence) => ({ presence }),
+                        }),
                       },
                     }),
                   ),

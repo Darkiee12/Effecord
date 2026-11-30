@@ -36,6 +36,8 @@ export * as PermissionModels from "@/model/permission";
 
 export * as PresenceModels from "@/model/presence";
 
+export { redactedFromValue } from "./redacted";
+
 export * as ReactionModels from "@/model/reaction";
 
 export * as RoleModels from "@/model/role";

@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { redactedFromValue } from "@/model/redacted";
 import * as Snowflake from "@/model/snowflake";
 import { UserFlags } from "./flags";
 import { PremiumType } from "./premium-type";
@@ -6,6 +7,10 @@ import { PremiumType } from "./premium-type";
 export const UserId = Snowflake.fromString.pipe(Schema.brand("UserId"));
 
 export type UserId = typeof UserId.Type;
+
+export const UserEmail = redactedFromValue(Schema.String, "UserEmail");
+
+export type UserEmail = typeof UserEmail.Type;
 
 export const SkuId = Snowflake.fromString.pipe(Schema.brand("SkuId"));
 
@@ -84,7 +89,7 @@ export const User = Schema.Struct({
   accentColor: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   locale: Schema.optionalKey(Schema.String),
   verified: Schema.optionalKey(Schema.Boolean),
-  email: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  email: Schema.optionalKey(Schema.NullOr(UserEmail)),
   flags: Schema.optionalKey(UserFlags),
   premiumType: Schema.optionalKey(PremiumType),
   publicFlags: Schema.optionalKey(UserFlags),

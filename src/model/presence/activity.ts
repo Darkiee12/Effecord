@@ -2,6 +2,7 @@ import { HashMap, Schema } from "effect";
 import * as BitSet from "@/util/bitset";
 import { ApplicationId } from "@/model/application/application";
 import { EmojiId } from "@/model/emoji";
+import { redactedFromValue } from "@/model/redacted";
 
 // https://docs.discord.com/developers/events/gateway-events#activity-object-activity-types
 // Verified: only 0-5 are documented. No type 6 exists in current docs.
@@ -76,9 +77,9 @@ export type ActivityAssets = typeof ActivityAssets.Type;
 
 // https://docs.discord.com/developers/events/gateway-events#activity-object-activity-secrets
 export const ActivitySecrets = Schema.Struct({
-  join: Schema.optionalKey(Schema.String),
-  spectate: Schema.optionalKey(Schema.String),
-  match: Schema.optionalKey(Schema.String),
+  join: Schema.optionalKey(redactedFromValue(Schema.String, "ActivityJoinSecret")),
+  spectate: Schema.optionalKey(redactedFromValue(Schema.String, "ActivitySpectateSecret")),
+  match: Schema.optionalKey(redactedFromValue(Schema.String, "ActivityMatchSecret")),
 });
 
 export type ActivitySecrets = typeof ActivitySecrets.Type;

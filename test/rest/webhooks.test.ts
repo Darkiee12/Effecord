@@ -6,7 +6,11 @@ import { TestClock } from "effect/testing";
 import { ChannelId } from "@/model/channel";
 import { AttachmentId, MessageId } from "@/model/message";
 import { WebhookId } from "@/model/webhook";
-import { DISCORD_API_URL, DiscordRest } from "@/rest";
+import { DISCORD_API_URL, DiscordRest, WebhookToken } from "@/rest";
+import { Routes } from "@/rest/router";
+import { Route } from "@/rest/types";
+
+const redactedString: (value: Redacted.Redacted<string>) => string = String;
 
 const userWire = {
   id: "53908099506183680",
@@ -124,6 +128,17 @@ test("webhooks bot-authenticated get, edit, and delete send Authorization and au
 
       const hook = yield* rest.webhooks.get({ webhookId });
       expect(hook.id).toBe(webhookId);
+      expect(Redacted.isRedacted(hook.token)).toBe(true);
+
+      if (!Redacted.isRedacted(hook.token)) {
+        throw new Error("Expected redacted webhook token");
+      }
+
+      expect(Redacted.value(hook.token)).toBe("wh-secret-token");
+      expect(redactedString(hook.token)).toBe("<redacted:WebhookToken>");
+      expect(
+        JSON.stringify(hook, (_, value) => (Predicate.isBigInt(value) ? String(value) : value)),
+      ).not.toContain("wh-secret-token");
 
       const edited = yield* rest.webhooks.edit({
         webhookId,
@@ -217,16 +232,21 @@ test("webhooks token-authenticated routes omit Authorization, support 204/200 Op
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
 
-      yield* rest.webhooks.getWithToken({ webhookId, token: "wh-tok" });
+      const token = Redacted.make("wh-tok");
+      const labeledToken = yield* Schema.decodeEffect(WebhookToken)("wh-tok");
+      expect(redactedString(labeledToken)).toBe("<redacted:WebhookToken>");
+      expect(JSON.stringify({ token: labeledToken })).not.toContain("wh-tok");
+
+      yield* rest.webhooks.getWithToken({ webhookId, token });
       yield* rest.webhooks.editWithToken({
         webhookId,
-        token: "wh-tok",
+        token: labeledToken,
         body: { name: "Updated", avatar: null },
       });
 
       const fireAndForget = yield* rest.webhooks.execute({
         webhookId,
-        token: "wh-tok",
+        token,
         body: { content: "ping" },
       });
 
@@ -234,7 +254,7 @@ test("webhooks token-authenticated routes omit Authorization, support 204/200 Op
 
       const waited = yield* rest.webhooks.execute({
         webhookId,
-        token: "wh-tok",
+        token,
         query: { wait: true, threadId, withComponents: true },
         body: {},
         files: [{ data: new Blob(["hello"]), filename: "hello.txt" }],
@@ -243,21 +263,27 @@ test("webhooks token-authenticated routes omit Authorization, support 204/200 Op
       expect(Option.isSome(waited)).toBe(true);
 
       const emptyJsonRejected = yield* rest.webhooks
-        .execute({ webhookId, token: "wh-tok", body: {} })
+        .execute({ webhookId, token, body: {} })
         .pipe(Effect.flip);
 
       expect(emptyJsonRejected).toBeInstanceOf(HttpBody.HttpBodyError);
 
+      const emptyTokenRejected = yield* rest.webhooks
+        .execute({ webhookId, token: Redacted.make(""), body: { content: "ping" } })
+        .pipe(Effect.flip);
+
+      expect(emptyTokenRejected).toBeInstanceOf(Schema.SchemaError);
+
       yield* rest.webhooks.getMessage({
         webhookId,
-        token: "wh-tok",
+        token,
         messageId,
         query: { threadId },
       });
 
       yield* rest.webhooks.editMessage({
         webhookId,
-        token: "wh-tok",
+        token,
         messageId,
         query: { threadId, withComponents: true },
         body: {
@@ -269,12 +295,12 @@ test("webhooks token-authenticated routes omit Authorization, support 204/200 Op
 
       yield* rest.webhooks.deleteMessage({
         webhookId,
-        token: "wh-tok",
+        token,
         messageId,
         query: { threadId },
       });
 
-      yield* rest.webhooks.deleteWithToken({ webhookId, token: "wh-tok" });
+      yield* rest.webhooks.deleteWithToken({ webhookId, token });
 
       expect(seen.every((entry) => Option.isNone(entry.auth))).toBe(true);
       expect(seen.map(({ method, url }) => [method, url])).toEqual([
@@ -362,9 +388,23 @@ test("webhooks token routes bypass global rate-limit blocks", async () => {
 
       const result = yield* rest.webhooks.execute({
         webhookId,
-        token: "exempt-wh",
+        token: Redacted.make("exempt-wh"),
         body: { content: "bypass global" },
       });
+
+      const routeA = yield* Route.buildEffect(Routes.WebhookWithToken, {
+        webhookId,
+        token: Redacted.make("wh-a"),
+      });
+
+      const routeB = yield* Route.buildEffect(Routes.WebhookWithToken, {
+        webhookId,
+        token: Redacted.make("wh-b"),
+      });
+
+      expect(routeA.rateLimit.major).toEqual(Option.some([String(webhookId), "wh-a"]));
+      expect(routeB.rateLimit.major).toEqual(Option.some([String(webhookId), "wh-b"]));
+      expect(routeA.rateLimit.major).not.toEqual(routeB.rateLimit.major);
 
       expect(result).toEqual(Option.none());
       expect(hits).toEqual([

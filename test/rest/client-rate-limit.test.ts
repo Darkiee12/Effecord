@@ -3,9 +3,10 @@ import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema } from "effect
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { DiscordRest } from "@/rest/client";
+import { DiscordRest, InvalidRestOptionsError } from "@/rest/client";
 import { DiscordApiError, DiscordErrorBody } from "@/rest/error";
 import { DiscordRateLimitCoordinator } from "@/rest/ratelimiter";
+import { InvalidGlobalRateLimitError } from "@/rest/ratelimiter/coordinator";
 import { UserId } from "@/model/user";
 
 const user = {
@@ -459,5 +460,81 @@ test("multiple REST consumers share the coordinator global 429 deadline", async 
       expect(secondUser.username).toBe("rate-limit-test");
       expect(calls).toBe(3);
     }),
+  );
+});
+
+test("DiscordRest supports custom proxy baseUrl and custom globalRateLimit", async () => {
+  const urls: Array<string> = [];
+
+  const http = HttpClient.make((request) =>
+    Effect.sync(() => {
+      urls.push(request.url);
+
+      return response(request, 200, user);
+    }),
+  );
+
+  const layer = DiscordRest.layer(Redacted.make("test-token"), {
+    baseUrl: "http://proxy.internal/api/v10/",
+    globalRateLimit: 2,
+  }).pipe(
+    Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+    Layer.provideMerge(TestClock.layer()),
+  );
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const rest = yield* DiscordRest;
+      const first = yield* Schema.decodeEffect(UserId)("101");
+      const second = yield* Schema.decodeEffect(UserId)("102");
+      const third = yield* Schema.decodeEffect(UserId)("103");
+
+      yield* rest.users.get({ userId: first });
+      yield* rest.users.get({ userId: second });
+      expect(urls).toEqual([
+        "http://proxy.internal/api/v10/users/101",
+        "http://proxy.internal/api/v10/users/102",
+      ]);
+
+      const blocked = yield* rest.users.get({ userId: third }).pipe(Effect.forkChild);
+      yield* TestClock.adjust(999);
+      expect(yield* Fiber.await(blocked).pipe(Effect.timeoutOption(0))).toEqual(Option.none());
+      expect(urls).toHaveLength(2);
+
+      yield* TestClock.adjust(1);
+      yield* Fiber.join(blocked);
+      expect(urls).toEqual([
+        "http://proxy.internal/api/v10/users/101",
+        "http://proxy.internal/api/v10/users/102",
+        "http://proxy.internal/api/v10/users/103",
+      ]);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+test("DiscordRest rejects invalid baseUrl and invalid globalRateLimit at layer build time", async () => {
+  const http = HttpClient.make((request) => Effect.sync(() => response(request, 200, user)));
+  const token = Redacted.make("test-token");
+
+  const runInvalid = <E>(layer: Layer.Layer<DiscordRest, E, HttpClient.HttpClient>) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Layer.build(layer.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, http)))).pipe(
+          Effect.flip,
+        ),
+      ),
+    );
+
+  expect(await runInvalid(DiscordRest.layer(token, { baseUrl: "not-a-url" }))).toBeInstanceOf(
+    InvalidRestOptionsError,
+  );
+  expect(
+    await runInvalid(DiscordRest.layer(token, { baseUrl: "ftp://discord.example/api" })),
+  ).toBeInstanceOf(InvalidRestOptionsError);
+  expect(await runInvalid(DiscordRest.layer(token, { globalRateLimit: 0 }))).toBeInstanceOf(
+    InvalidGlobalRateLimitError,
+  );
+  expect(await runInvalid(DiscordRest.layer(token, { globalRateLimit: 1.5 }))).toBeInstanceOf(
+    InvalidGlobalRateLimitError,
   );
 });

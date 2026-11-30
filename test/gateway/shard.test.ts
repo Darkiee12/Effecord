@@ -16,6 +16,7 @@ import {
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 
+import type { GatewayCompression } from "@/gateway/compression";
 import { GatewayFatalClose } from "@/gateway/error";
 import { startShard } from "@/gateway/shard";
 import { MemoryShardStateStore, ShardStateStore } from "@/gateway/state-store";
@@ -26,6 +27,7 @@ import {
   GatewayUrl,
   makeGatewayIntents,
 } from "@/model/gateway";
+import { makeCompressor, splitFrame } from "./compression-fixtures";
 import { gatewayReady, makeMockGateway, makeMockGatewayWithWriter } from "./fixtures";
 
 const initialUrl = "wss://gateway.discord.test/";
@@ -40,7 +42,10 @@ const startPresence = {
 
 const ready = (sequence: number) => ({ op: Op.Dispatch, t: "READY", s: sequence, d: gatewayReady });
 
-const launchShard = (makeGateway: typeof makeMockGateway = makeMockGateway) =>
+const launchShard = (
+  makeGateway: typeof makeMockGateway = makeMockGateway,
+  compression: GatewayCompression = "none",
+) =>
   Effect.gen(function* () {
     const store = yield* ShardStateStore;
     const gateway = yield* makeGateway;
@@ -54,6 +59,7 @@ const launchShard = (makeGateway: typeof makeMockGateway = makeMockGateway) =>
       url: parsedInitialUrl,
       token: Redacted.make("shard-test-token"),
       intents: makeGatewayIntents("Guilds", "GuildMessages"),
+      compression,
       identify: (write) =>
         Ref.update(identifyCalls, (count) => count + 1).pipe(Effect.andThen(write)),
       onEvent: (event) => Queue.offer(events, event).pipe(Effect.asVoid),
@@ -109,13 +115,16 @@ test("shard identifies, stores Ready, and maintains jittered and requested heart
 
       yield* socket.receive(ready(4));
       expect((yield* Queue.take(events))._tag).toBe("Ready");
-      expect(yield* store.get(0)).toEqual(
-        Option.some({
-          sessionId: gatewayReady.session_id,
-          resumeUrl: yield* Schema.decodeEffect(GatewayUrl)(gatewayReady.resume_gateway_url),
-          sequence: 4,
-        }),
+      const storedSession = Option.getOrThrow(yield* store.get(0));
+      const redactedString: (value: Redacted.Redacted<string>) => string = String;
+      expect(Redacted.isRedacted(storedSession.sessionId)).toBe(true);
+      expect(Redacted.value(storedSession.sessionId)).toBe(gatewayReady.session_id);
+      expect(redactedString(storedSession.sessionId)).toBe("<redacted:GatewaySessionId>");
+      expect(JSON.stringify(storedSession)).not.toContain(gatewayReady.session_id);
+      expect(storedSession.resumeUrl).toEqual(
+        yield* Schema.decodeEffect(GatewayUrl)(gatewayReady.resume_gateway_url),
       );
+      expect(storedSession.sequence).toBe(4);
       yield* shard.send(startPresence);
       expect(yield* Queue.take(socket.sent)).toEqual(startPresence);
 
@@ -357,6 +366,102 @@ test("closing the shard scope releases the live socket and stops heartbeat and r
       yield* TestClock.adjust("1 minute");
       expect(yield* Queue.poll(socket.sent)).toEqual(Option.none());
       expect(yield* Queue.poll(connections)).toEqual(Option.none());
+    }),
+  );
+});
+
+test.each(["zlib-stream", "zstd-stream"] as const)(
+  "%s shard negotiates compress=, decodes compressed Hello, Ready, and Dispatch frames, and resets on reconnect",
+  async (kind) => {
+    await run(
+      Effect.gen(function* () {
+        const { connections, events, store } = yield* launchShard(makeMockGateway, kind);
+        const first = yield* Queue.take(connections);
+        expect(first.url).toBe(`${initialUrl}${gatewayQuery}&compress=${kind}`);
+
+        const firstCompressor = yield* makeCompressor(kind);
+        yield* first.receiveFrame(yield* firstCompressor.encode(JSON.stringify(hello)));
+        expect(yield* Queue.take(first.sent)).toEqual(identify);
+
+        yield* first.receiveFrame(yield* firstCompressor.encode(JSON.stringify(ready(3))));
+        expect((yield* Queue.take(events))._tag).toBe("Ready");
+        expect(Option.getOrThrow(yield* store.get(0))).toMatchObject({ sequence: 3 });
+
+        const dispatch = JSON.stringify({ op: Op.Dispatch, t: "FUTURE", s: 4, d: { text: "🦀" } });
+        const frame = yield* firstCompressor.encode(dispatch);
+
+        if (kind === "zlib-stream") {
+          const [head, tail] = splitFrame(frame, [Math.floor(frame.length / 2)]);
+          yield* first.receiveFrame(head ?? new Uint8Array());
+          expect(yield* Queue.poll(events)).toEqual(Option.none());
+          yield* first.receiveFrame(tail ?? new Uint8Array());
+        } else {
+          yield* first.receiveFrame(frame);
+        }
+
+        expect(yield* Queue.take(events)).toMatchObject({ _tag: "UnknownEvent", eventName: "FUTURE" });
+
+        yield* first.receiveFrame(
+          yield* firstCompressor.encode(JSON.stringify({ op: Op.Reconnect, d: null })),
+        );
+
+        expect(yield* Queue.take(first.sent)).toBeInstanceOf(Socket.CloseEvent);
+        yield* first.closed;
+        const second = yield* Queue.take(connections);
+        expect(second.url).toBe(`${gatewayReady.resume_gateway_url}${gatewayQuery}&compress=${kind}`);
+
+        const secondCompressor = yield* makeCompressor(kind);
+        yield* second.receiveFrame(yield* secondCompressor.encode(JSON.stringify(hello)));
+        expect(yield* Queue.take(second.sent)).toEqual(resume(4));
+
+        yield* second.receiveFrame(
+          yield* secondCompressor.encode(
+            JSON.stringify({ op: Op.Dispatch, t: "RESUMED", s: 5, d: {} }),
+          ),
+        );
+
+        expect((yield* Queue.take(events))._tag).toBe("Resumed");
+      }),
+    );
+  },
+);
+
+test.each(["zlib-stream", "zstd-stream"] as const)(
+  "%s shard reconnects when the compressed stream is corrupt",
+  async (kind) => {
+    await run(
+      Effect.gen(function* () {
+        const { connections, store, events } = yield* launchShard(makeMockGateway, kind);
+        const first = yield* Queue.take(connections);
+        const compressor = yield* makeCompressor(kind);
+        yield* first.receiveFrame(yield* compressor.encode(JSON.stringify(hello)));
+        expect(yield* Queue.take(first.sent)).toEqual(identify);
+        yield* first.receiveFrame(yield* compressor.encode(JSON.stringify(ready(7))));
+        yield* Queue.take(events);
+
+        yield* first.receiveFrame(Uint8Array.of(0xde, 0xad, 0xbe, 0xef, 0x00, 0x00, 0xff, 0xff));
+        expect(yield* Queue.take(first.sent)).toMatchObject({ code: 3000 });
+        yield* first.closed;
+
+        yield* TestClock.adjust(500);
+        const second = yield* Queue.take(connections);
+        const freshCompressor = yield* makeCompressor(kind);
+        yield* second.receiveFrame(yield* freshCompressor.encode(JSON.stringify(hello)));
+        expect(yield* Queue.take(second.sent)).toEqual(resume(7));
+        expect(Option.getOrThrow(yield* store.get(0))).toMatchObject({ sequence: 7 });
+      }),
+    );
+  },
+);
+
+test("explicit none compression omits compress= and keeps text frames working", async () => {
+  await run(
+    Effect.gen(function* () {
+      const { connections } = yield* launchShard(makeMockGateway, "none");
+      const socket = yield* Queue.take(connections);
+      expect(socket.url).toBe(initialUrl + gatewayQuery);
+      yield* socket.receive(hello);
+      expect(yield* Queue.take(socket.sent)).toEqual(identify);
     }),
   );
 });

@@ -30,8 +30,8 @@ import {
   type CachedChannel,
   type CachedGuildData,
 } from "./driver";
-import { DiscordCacheSettings, type CacheOptions } from "./settings";
-import { CacheUpdater, channelGuild } from "./updater";
+import { DiscordCacheSettings, type CacheOptions, type GuildCachePolicyOptions } from "./settings";
+import { CacheUpdater, channelGuild, purgeDisabledGuildStores } from "./updater";
 
 interface Flight<V, E> {
   readonly reply: Deferred.Deferred<Option.Option<V>, E | CacheDriverError>;
@@ -52,6 +52,7 @@ const FlightDecision = Data.taggedEnum<FlightDecisionDefinition>();
 const makeCache = Effect.gen(function* () {
   const gateway = yield* DiscordGateway;
   const drivers = yield* DiscordCacheDrivers;
+  const settings = yield* DiscordCacheSettings;
   const apply = yield* CacheUpdater;
   const worker = yield* FiberHandle.make<void, CacheDriverError>();
   const lock = yield* Semaphore.make(1);
@@ -188,18 +189,20 @@ const makeCache = Effect.gen(function* () {
         Effect.map((value): CachedGuildData => value),
       ),
     (id, guild) =>
-      drivers.guilds.get(id).pipe(
-        Effect.flatMap((cached) =>
-          drivers.guilds.set(id, {
-            id,
-            guild,
-            unavailable: Option.match(cached, {
-              onNone: () => false,
-              onSome: (entry) => entry.unavailable,
-            }),
-          }),
-        ),
-      ),
+      settings.guilds
+        ? drivers.guilds.get(id).pipe(
+            Effect.flatMap((cached) =>
+              drivers.guilds.set(id, {
+                id,
+                guild,
+                unavailable: Option.match(cached, {
+                  onNone: () => false,
+                  onSome: (entry) => entry.unavailable,
+                }),
+              }),
+            ),
+          )
+        : Effect.void,
   );
 
   const channelReads = readThrough(
@@ -208,20 +211,25 @@ const makeCache = Effect.gen(function* () {
       Effect.flatMap(DiscordRest, (rest) => rest.channels.get({ channelId: id })).pipe(
         Effect.map((value): GatewayChannel => value),
       ),
-    (id, channel) =>
-      drivers.channels.set(
-        id,
-        Option.match(channelGuild(channel), {
-          onNone: (): CachedChannel => ({ channel }),
-          onSome: (guildId): CachedChannel => ({ channel, guildId }),
-        }),
-      ),
+    (id, channel) => {
+      const guildId = channelGuild(channel);
+
+      return settings.channelEnabled(guildId)
+        ? drivers.channels.set(
+            id,
+            Option.match(guildId, {
+              onNone: (): CachedChannel => ({ channel }),
+              onSome: (guild): CachedChannel => ({ channel, guildId: guild }),
+            }),
+          )
+        : Effect.void;
+    },
   );
 
   const userReads = readThrough(
     drivers.users.get,
     (id) => Effect.flatMap(DiscordRest, (rest) => rest.users.get({ userId: id })),
-    drivers.users.set,
+    (id, user) => (settings.users.enabled ? drivers.users.set(id, user) : Effect.void),
   );
 
   const invalidateGuildById = ({ data }: { readonly data: { readonly id: GuildId } }) =>
@@ -283,6 +291,18 @@ const makeCache = Effect.gen(function* () {
         },
         GuildMemberAdd: invalidateUserByNestedUser,
         GuildMemberUpdate: invalidateUserByNestedUser,
+        GuildMembersChunk: ({ data }) => {
+          for (const member of data.members) {
+            const user = Option.fromUndefinedOr(member.user);
+
+            if (Option.isSome(user)) userReads.invalidate(user.value.id);
+          }
+        },
+        ThreadListSync: ({ data }) => {
+          for (const thread of data.threads) channelReads.invalidate(thread.id);
+        },
+        GuildEmojisUpdate: invalidateGuildByGuildId,
+        GuildStickersUpdate: invalidateGuildByGuildId,
         MessageCreate: invalidateMessageAuthor,
         MessageUpdate: invalidateMessageAuthor,
       }),
@@ -336,6 +356,23 @@ const makeCache = Effect.gen(function* () {
     getMessage: (channel: ChannelId, id: MessageId) => read(drivers.messages.get(channel, id)),
     getVoiceState: (guild: GuildId, id: UserId) => read(drivers.voiceStates.get(guild, id)),
     getPresence: (guild: GuildId, id: UserId) => read(drivers.presences.get(guild, id)),
+    getGuildPolicy: (guildId: GuildId) => Effect.sync(() => settings.guildPolicy(guildId)),
+    setGuildPolicy: (guildId: GuildId, policy: GuildCachePolicyOptions) =>
+      lock.withPermit(
+        checkHealth.pipe(
+          Effect.andThen(settings.setGuildPolicy(guildId, policy)),
+          Effect.tap((resolved) => purgeDisabledGuildStores(drivers, guildId, resolved)),
+          Effect.asVoid,
+        ),
+      ),
+    resetGuildPolicy: (guildId: GuildId) =>
+      lock.withPermit(
+        checkHealth.pipe(
+          Effect.andThen(Effect.sync(() => settings.resetGuildPolicy(guildId))),
+          Effect.tap((resolved) => purgeDisabledGuildStores(drivers, guildId, resolved)),
+          Effect.asVoid,
+        ),
+      ),
     awaitFailure: FiberHandle.join(worker),
     readThrough: {
       getGuild: guildReads.get,

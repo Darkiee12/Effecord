@@ -1,9 +1,9 @@
-import { Context, Effect, Layer, Option } from "effect";
+import { Context, Effect, Layer, Option, type Redacted } from "effect";
 
 import type { GatewayUrl } from "@/model/gateway/url";
 
 export interface ShardSession {
-  readonly sessionId: string;
+  readonly sessionId: Redacted.Redacted<string>;
   readonly resumeUrl: GatewayUrl;
   readonly sequence: number;
 }

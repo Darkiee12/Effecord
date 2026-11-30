@@ -14,7 +14,11 @@ import {
   InteractionId,
 } from "@/model/interaction";
 import { AttachmentId, MessageId } from "@/model/message";
-import { DISCORD_API_URL, DiscordRest } from "@/rest";
+import { DISCORD_API_URL, DiscordRest, InteractionToken } from "@/rest";
+import { Routes } from "@/rest/router";
+import { Route } from "@/rest/types";
+
+const redactedString: (value: Redacted.Redacted<string>) => string = String;
 
 const userWire = {
   id: "53908099506183680",
@@ -143,9 +147,12 @@ test("interactions.createResponse omits auth, handles 204 vs 200 Option, and sup
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
 
+      const token = Redacted.make("tok-1");
+      const labeledToken = yield* Schema.decodeEffect(InteractionToken)("tok-1");
+
       const noContent = yield* rest.interactions.createResponse({
         interactionId,
-        token: "tok-1",
+        token,
         body: {
           type: InteractionCallbackType.enums.ChannelMessageWithSource,
           data: { content: "hello" },
@@ -156,7 +163,7 @@ test("interactions.createResponse omits auth, handles 204 vs 200 Option, and sup
 
       const withResp = yield* rest.interactions.createResponse({
         interactionId,
-        token: "tok-1",
+        token: labeledToken,
         query: { withResponse: true },
         body: {
           type: InteractionCallbackType.enums.UpdateMessage,
@@ -177,13 +184,35 @@ test("interactions.createResponse omits auth, handles 204 vs 200 Option, and sup
       const invalidFilesOnPong = yield* rest.interactions
         .createResponse({
           interactionId,
-          token: "tok-1",
+          token,
           body: { type: InteractionCallbackType.enums.Pong },
           files: [{ data: new Blob(["bad"]), filename: "bad.txt" }],
         })
         .pipe(Effect.flip);
 
       expect(invalidFilesOnPong).toBeInstanceOf(Schema.SchemaError);
+
+      const emptyTokenRejected = yield* rest.interactions
+        .createResponse({
+          interactionId,
+          token: Redacted.make(""),
+          body: { type: InteractionCallbackType.enums.Pong },
+        })
+        .pipe(Effect.flip);
+
+      expect(emptyTokenRejected).toBeInstanceOf(Schema.SchemaError);
+
+      const malformedTokenRejected = yield* rest.interactions
+        .createResponse({
+          interactionId,
+          token: Redacted.make("\uD800"),
+          body: { type: InteractionCallbackType.enums.Pong },
+        })
+        .pipe(Effect.flip);
+
+      expect(malformedTokenRejected).toBeInstanceOf(Schema.SchemaError);
+      expect(redactedString(labeledToken)).toBe("<redacted:InteractionToken>");
+      expect(JSON.stringify({ token: labeledToken })).not.toContain("tok-1");
 
       expect(seen).toEqual([
         {
@@ -246,27 +275,29 @@ test("interactions original response and followup endpoints omit Authorization a
     Effect.gen(function* () {
       const rest = yield* DiscordRest;
 
+      const token = Redacted.make("int-tok");
+
       yield* rest.interactions.getOriginalResponse({
         applicationId,
-        token: "int-tok",
+        token,
         query: { threadId },
       });
 
       yield* rest.interactions.editOriginalResponse({
         applicationId,
-        token: "int-tok",
+        token,
         query: { threadId },
         body: { content: "edited original" },
       });
 
       yield* rest.interactions.deleteOriginalResponse({
         applicationId,
-        token: "int-tok",
+        token,
       });
 
       yield* rest.interactions.createFollowup({
         applicationId,
-        token: "int-tok",
+        token,
         query: { wait: true, threadId },
         body: {},
         files: [{ data: new Blob(["followup"]), filename: "f.txt" }],
@@ -274,14 +305,14 @@ test("interactions original response and followup endpoints omit Authorization a
 
       yield* rest.interactions.getFollowup({
         applicationId,
-        token: "int-tok",
+        token,
         messageId,
         query: { threadId },
       });
 
       yield* rest.interactions.editFollowup({
         applicationId,
-        token: "int-tok",
+        token,
         messageId,
         query: { threadId },
         body: { content: "edited followup" },
@@ -289,7 +320,7 @@ test("interactions original response and followup endpoints omit Authorization a
 
       yield* rest.interactions.deleteFollowup({
         applicationId,
-        token: "int-tok",
+        token,
         messageId,
         query: { threadId },
       });
@@ -379,9 +410,23 @@ test("interactions token routes bypass global rate-limit blocks", async () => {
 
       const response = yield* rest.interactions.createResponse({
         interactionId,
-        token: "exempt-tok",
+        token: Redacted.make("exempt-tok"),
         body: { type: InteractionCallbackType.enums.Pong },
       });
+
+      const routeA = yield* Route.buildEffect(Routes.InteractionCallback, {
+        interactionId,
+        token: Redacted.make("exempt-tok-a"),
+      });
+
+      const routeB = yield* Route.buildEffect(Routes.InteractionCallback, {
+        interactionId,
+        token: Redacted.make("exempt-tok-b"),
+      });
+
+      expect(routeA.rateLimit.major).toEqual(Option.some([String(interactionId), "exempt-tok-a"]));
+      expect(routeB.rateLimit.major).toEqual(Option.some([String(interactionId), "exempt-tok-b"]));
+      expect(routeA.rateLimit.major).not.toEqual(routeB.rateLimit.major);
 
       expect(response).toEqual(Option.none());
       expect(hits).toEqual([

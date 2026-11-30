@@ -1,9 +1,20 @@
 import { Schema } from "effect";
 import { GuildId } from "@/model/guild/id";
 import { ChannelId } from "@/model/channel/channel";
+import { redactedFromValue } from "@/model/redacted";
 import { UserId } from "@/model/user/user";
 import { ApplicationId } from "@/model/application/application";
 import { WebhookId } from "./id";
+
+export const WebhookToken = redactedFromValue(
+  Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.makeFilter((token) => token.isWellFormed() || "Expected valid Unicode"),
+  ),
+  "WebhookToken",
+);
+
+export type WebhookToken = typeof WebhookToken.Type;
 
 // https://docs.discord.com/developers/resources/webhook#webhook-object-webhook-types
 export const WebhookType = Schema.Enum({
@@ -51,7 +62,7 @@ export const Webhook = Schema.Struct({
   user: Schema.optionalKey(WebhookUser),
   name: Schema.NullOr(Schema.String),
   avatar: Schema.NullOr(Schema.String),
-  token: Schema.optionalKey(Schema.String),
+  token: Schema.optionalKey(WebhookToken),
   applicationId: Schema.NullOr(ApplicationId),
   sourceGuild: Schema.optionalKey(WebhookSourceGuild),
   sourceChannel: Schema.optionalKey(WebhookSourceChannel),

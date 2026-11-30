@@ -17,6 +17,7 @@ import * as Snowflake from "@/model/snowflake";
 import { User, UserId } from "@/model/user";
 import { InteractionContextType } from "./command";
 import { CommandId, InteractionId } from "./id";
+import { InteractionToken } from "./token";
 
 export const InteractionType = Schema.Enum({
   Ping: 1,
@@ -548,7 +549,7 @@ export type ModalSubmitInteractionData = typeof ModalSubmitInteractionData.Type;
 const interactionBaseFields = {
   id: InteractionId,
   applicationId: ApplicationId,
-  token: Schema.String,
+  token: InteractionToken,
   version: Schema.Literal(1),
   appPermissions: Schema.optionalKey(PermissionFlags),
   entitlements: Schema.optionalKey(Schema.Array(Entitlement)),

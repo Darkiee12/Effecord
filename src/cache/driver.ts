@@ -7,7 +7,7 @@ import type { GatewayPresenceSnapshot } from "@/model/presence";
 import type { Role, RoleId } from "@/model/role";
 import type { User, UserId } from "@/model/user";
 import type { VoiceState } from "@/model/voice";
-import { DiscordCacheSettings, type CacheSettings } from "./settings";
+import { DiscordCacheSettings, type CacheSettings, type ResolvedStorePolicy } from "./settings";
 
 export interface CacheDriver<E, K, V> {
   readonly get: (key: K) => Effect.Effect<Option.Option<V>, E>;
@@ -27,9 +27,17 @@ export interface ParentCacheDriver<E, P, K, V> {
   readonly clear: Effect.Effect<void, E>;
 }
 
-export interface MemoryDriverOptions {
+export type EvictionStrategy = "fifo" | "lru";
+
+export interface MemoryDriverOptions<K = unknown, V = unknown> {
   readonly maxEntries?: number;
   readonly ttlMillis?: number;
+  readonly eviction?: EvictionStrategy;
+  readonly isPinned?: (key: K, value: V) => boolean;
+}
+
+export interface MemoryParentDriverOptions<P, K, V> extends MemoryDriverOptions<K, V> {
+  readonly resolvePolicy?: (parent: P, value?: V) => MemoryDriverOptions<K, V>;
 }
 
 interface MemoryEntry<V> {
@@ -37,7 +45,12 @@ interface MemoryEntry<V> {
   readonly expiresAt: number;
 }
 
-const makeTable = <K, V>({ maxEntries = Infinity, ttlMillis = Infinity }: MemoryDriverOptions) => {
+const makeTable = <K, V>({
+  maxEntries: defaultMaxEntries = Infinity,
+  ttlMillis: defaultTtlMillis = Infinity,
+  eviction = "fifo",
+  isPinned = () => false,
+}: MemoryDriverOptions<K, V>) => {
   const map = MutableHashMap.empty<K, MemoryEntry<V>>();
   let nextExpiry = Infinity;
 
@@ -51,12 +64,13 @@ const makeTable = <K, V>({ maxEntries = Infinity, ttlMillis = Infinity }: Memory
     }
   };
 
-  const evictOverflow = () => {
-    let overflow = MutableHashMap.size(map) - maxEntries;
+  const evictOverflow = (limit: number) => {
+    let overflow = MutableHashMap.size(map) - limit;
 
     if (overflow <= 0) return;
 
-    for (const key of MutableHashMap.keys(map)) {
+    for (const [key, entry] of map) {
+      if (isPinned(key, entry.value)) continue;
       MutableHashMap.remove(map, key);
       overflow -= 1;
 
@@ -66,23 +80,48 @@ const makeTable = <K, V>({ maxEntries = Infinity, ttlMillis = Infinity }: Memory
 
   return {
     prune,
-    get: (key: K, now: number) => {
+    evictOverflow,
+    nextExpiry: () => nextExpiry,
+    get: (key: K, now: number, limit = defaultMaxEntries) => {
       prune(now);
+      evictOverflow(limit);
 
-      return MutableHashMap.get(map, key).pipe(Option.map((entry) => entry.value));
+      return MutableHashMap.get(map, key).pipe(
+        Option.map((entry) => {
+          if (eviction === "lru") {
+            MutableHashMap.remove(map, key);
+            MutableHashMap.set(map, key, entry);
+          }
+
+          return entry.value;
+        }),
+      );
     },
-    set: (key: K, value: V, now: number) => {
+    set: (
+      key: K,
+      value: V,
+      now: number,
+      override?: { readonly maxEntries?: number; readonly ttlMillis?: number },
+    ) => {
       prune(now);
-      const expiresAt = now + ttlMillis;
+      const limit = override?.maxEntries ?? defaultMaxEntries;
+      const ttl = override?.ttlMillis ?? defaultTtlMillis;
+      const expiresAt = now + ttl;
+
+      if (eviction === "lru" && MutableHashMap.has(map, key)) {
+        MutableHashMap.remove(map, key);
+      }
+
       MutableHashMap.set(map, key, { value, expiresAt });
       nextExpiry = Math.min(nextExpiry, expiresAt);
-      evictOverflow();
+      evictOverflow(limit);
     },
     delete: (key: K) => {
       MutableHashMap.remove(map, key);
     },
-    entries: (now: number) => {
+    entries: (now: number, limit = defaultMaxEntries) => {
       prune(now);
+      evictOverflow(limit);
 
       return Array.from(map, ([key, entry]) => [key, entry.value] as const);
     },
@@ -95,7 +134,7 @@ const makeTable = <K, V>({ maxEntries = Infinity, ttlMillis = Infinity }: Memory
 };
 
 export const memoryDriver = <K, V>(
-  options: MemoryDriverOptions = {},
+  options: MemoryDriverOptions<K, V> = {},
 ): Effect.Effect<CacheDriver<never, K, V>> =>
   Effect.sync(() => {
     const table = makeTable<K, V>(options);
@@ -104,7 +143,7 @@ export const memoryDriver = <K, V>(
       get: (key) => Effect.map(Clock.currentTimeMillis, (now) => table.get(key, now)),
       set: (key, value) => Effect.map(Clock.currentTimeMillis, (now) => table.set(key, value, now)),
       delete: (key) => Effect.sync(() => table.delete(key)),
-      entries: Effect.map(Clock.currentTimeMillis, table.entries),
+      entries: Effect.map(Clock.currentTimeMillis, (now) => table.entries(now)),
       clear: Effect.sync(table.clear),
     };
   });
@@ -112,24 +151,42 @@ export const memoryDriver = <K, V>(
 export const memoryBoundedDriver = <K, V>(maxEntries: number) => memoryDriver<K, V>({ maxEntries });
 export const memoryTTLDriver = <K, V>(ttlMillis: number) => memoryDriver<K, V>({ ttlMillis });
 
+interface ParentTableEntry<K, V> {
+  readonly table: ReturnType<typeof makeTable<K, V>>;
+  lastValue: Option.Option<V>;
+}
+
 export const memoryParentDriver = <P, K, V>(
-  options: MemoryDriverOptions = {},
+  options: MemoryParentDriverOptions<P, K, V> = {},
 ): Effect.Effect<ParentCacheDriver<never, P, K, V>> =>
   Effect.sync(() => {
-    const ttlMillis = Option.fromUndefinedOr(options.ttlMillis);
-    const tables = MutableHashMap.empty<P, ReturnType<typeof makeTable<K, V>>>();
+    const baseOptions: MemoryDriverOptions<K, V> = options;
+    const resolver = Option.fromUndefinedOr(options.resolvePolicy);
+    const tables = MutableHashMap.empty<P, ParentTableEntry<K, V>>();
     let sweepAt = Infinity;
 
+    const effectivePolicy = (parent: P, value: Option.Option<V>): MemoryDriverOptions<K, V> =>
+      Option.match(resolver, {
+        onNone: () => baseOptions,
+        onSome: (resolve) => ({
+          ...baseOptions,
+          ...resolve(parent, Option.getOrUndefined(value)),
+        }),
+      });
+
     const sweep = (now: number) => {
-      if (Option.isNone(ttlMillis) || now < sweepAt) return;
+      if (now < sweepAt) return;
+      sweepAt = Infinity;
 
-      for (const [parent, table] of tables) {
-        table.prune(now);
+      for (const [parent, entry] of tables) {
+        entry.table.prune(now);
 
-        if (table.empty()) MutableHashMap.remove(tables, parent);
+        if (entry.table.empty()) {
+          MutableHashMap.remove(tables, parent);
+        } else {
+          sweepAt = Math.min(sweepAt, entry.table.nextExpiry());
+        }
       }
-
-      sweepAt = now + ttlMillis.value;
     };
 
     const afterSweep = <A>(use: (now: number) => A) =>
@@ -142,35 +199,60 @@ export const memoryParentDriver = <P, K, V>(
     return {
       get: (parent, key) =>
         afterSweep((now) =>
-          MutableHashMap.get(tables, parent).pipe(Option.flatMap((table) => table.get(key, now))),
+          MutableHashMap.get(tables, parent).pipe(
+            Option.flatMap((entry) => {
+              const policy = effectivePolicy(parent, entry.lastValue);
+              const result = entry.table.get(key, now, policy.maxEntries);
+
+              if (entry.table.empty()) MutableHashMap.remove(tables, parent);
+
+              return result;
+            }),
+          ),
         ),
       set: (parent, key, value) =>
         afterSweep((now) => {
-          if (Option.isSome(ttlMillis)) sweepAt = Math.min(sweepAt, now + ttlMillis.value);
+          const policy = effectivePolicy(parent, Option.some(value));
 
-          const table = MutableHashMap.get(tables, parent).pipe(
-            Option.getOrElse(() => makeTable<K, V>(options)),
+          const entry = MutableHashMap.get(tables, parent).pipe(
+            Option.getOrElse((): ParentTableEntry<K, V> => ({
+              table: makeTable<K, V>(policy),
+              lastValue: Option.some(value),
+            })),
           );
 
-          table.set(key, value, now);
+          entry.lastValue = Option.some(value);
+          entry.table.set(key, value, now, policy);
 
-          if (!table.empty()) MutableHashMap.set(tables, parent, table);
+          if (entry.table.empty()) {
+            MutableHashMap.remove(tables, parent);
+          } else {
+            MutableHashMap.set(tables, parent, entry);
+            sweepAt = Math.min(sweepAt, entry.table.nextExpiry());
+          }
         }),
       delete: (parent, key) =>
         Effect.sync(() => {
-          const table = MutableHashMap.get(tables, parent);
+          const entry = MutableHashMap.get(tables, parent);
 
-          if (Option.isNone(table)) return;
-          table.value.delete(key);
+          if (Option.isNone(entry)) return;
+          entry.value.table.delete(key);
 
-          if (table.value.empty()) MutableHashMap.remove(tables, parent);
+          if (entry.value.table.empty()) MutableHashMap.remove(tables, parent);
         }),
       entries: (parent) =>
         afterSweep((now) =>
           MutableHashMap.get(tables, parent).pipe(
             Option.match({
               onNone: () => [],
-              onSome: (table) => table.entries(now),
+              onSome: (entry) => {
+                const policy = effectivePolicy(parent, entry.lastValue);
+                const result = entry.table.entries(now, policy.maxEntries);
+
+                if (entry.table.empty()) MutableHashMap.remove(tables, parent);
+
+                return result;
+              },
             }),
           ),
         ),
@@ -229,24 +311,50 @@ export interface CacheDrivers {
   readonly presences: ParentCacheDriver<CacheDriverError, GuildId, UserId, GatewayPresenceSnapshot>;
 }
 
-export const makeMemoryCacheDrivers = (settings: CacheSettings) => {
-  const ttl = Option.match(settings.ttlMillis, {
-    onNone: () => ({}),
-    onSome: (ttlMillis) => ({ ttlMillis }),
+const toDriverOptions = <K, V>(policy: ResolvedStorePolicy): MemoryDriverOptions<K, V> =>
+  Option.match(policy.ttlMillis, {
+    onNone: () => ({ maxEntries: policy.enabled ? policy.maxEntries : 0 }),
+    onSome: (ttlMillis) => ({
+      maxEntries: policy.enabled ? policy.maxEntries : 0,
+      ttlMillis,
+    }),
   });
 
+export const makeMemoryCacheDrivers = (settings: CacheSettings) => {
+  const isBotUser = (id: UserId) => Option.exists(settings.botUserId(), (botId) => botId === id);
+
   return Effect.all({
-    guilds: memoryDriver<GuildId, CachedGuild>(ttl),
-    channels: memoryDriver<ChannelId, CachedChannel>(ttl),
-    users: memoryDriver<UserId, User>({ ...ttl, maxEntries: settings.maxUsers }),
-    roles: memoryParentDriver<GuildId, RoleId, Role>(ttl),
-    members: memoryParentDriver<GuildId, UserId, CachedMember>(ttl),
-    messages: memoryParentDriver<ChannelId, MessageId, CachedMessage>({
-      ...ttl,
-      maxEntries: settings.maxMessagesPerChannel,
+    guilds: memoryDriver<GuildId, CachedGuild>(),
+    channels: memoryDriver<ChannelId, CachedChannel>(),
+    users: memoryDriver<UserId, User>({
+      ...toDriverOptions<UserId, User>(settings.users),
+      eviction: "lru",
+      isPinned: isBotUser,
     }),
-    voiceStates: memoryParentDriver<GuildId, UserId, VoiceState>(ttl),
-    presences: memoryParentDriver<GuildId, UserId, GatewayPresenceSnapshot>(ttl),
+    roles: memoryParentDriver<GuildId, RoleId, Role>(),
+    members: memoryParentDriver<GuildId, UserId, CachedMember>({
+      isPinned: isBotUser,
+      resolvePolicy: (guildId) =>
+        toDriverOptions<UserId, CachedMember>(settings.guildPolicy(guildId).members),
+    }),
+    messages: memoryParentDriver<ChannelId, MessageId, CachedMessage>({
+      resolvePolicy: (_channelId, message) =>
+        toDriverOptions<MessageId, CachedMessage>(
+          settings.messagePolicy(
+            Option.fromUndefinedOr(message).pipe(
+              Option.flatMap((entry) => Option.fromUndefinedOr(entry.guildId)),
+            ),
+          ),
+        ),
+    }),
+    voiceStates: memoryParentDriver<GuildId, UserId, VoiceState>({
+      resolvePolicy: (guildId) =>
+        toDriverOptions<UserId, VoiceState>(settings.guildPolicy(guildId).voiceStates),
+    }),
+    presences: memoryParentDriver<GuildId, UserId, GatewayPresenceSnapshot>({
+      resolvePolicy: (guildId) =>
+        toDriverOptions<UserId, GatewayPresenceSnapshot>(settings.guildPolicy(guildId).presences),
+    }),
   });
 };
 

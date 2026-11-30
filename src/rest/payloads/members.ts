@@ -2,9 +2,17 @@ import { Schema } from "effect";
 
 import { ChannelId } from "@/model/channel";
 import { GuildMemberFlags } from "@/model/guild";
+import { redactedFromValue } from "@/model/redacted";
 import { RoleId } from "@/model/role";
 import { UserId } from "@/model/user";
 import { DataUri, Pagination } from "./common";
+
+export const OAuthAccessToken = redactedFromValue(
+  Schema.String.check(Schema.isMinLength(1)),
+  "OAuthAccessToken",
+);
+
+export type OAuthAccessToken = typeof OAuthAccessToken.Type;
 
 /**
  * Query parameters for `GET /guilds/{guild.id}/members`.
@@ -30,7 +38,7 @@ export type SearchGuildMembersQuery = typeof SearchGuildMembersQuery.Type;
  * JSON request body for `PUT /guilds/{guild.id}/members/{user.id}`.
  */
 export const AddGuildMemberBody = Schema.Struct({
-  accessToken: Schema.String.check(Schema.isMinLength(1)),
+  accessToken: OAuthAccessToken,
   nick: Schema.optionalKey(Schema.String.check(Schema.isBetweenLength(1, 32))),
   roles: Schema.optionalKey(Schema.Array(RoleId)),
   mute: Schema.optionalKey(Schema.Boolean),

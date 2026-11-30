@@ -30,7 +30,7 @@ type BeforeWrite = (frame: OutgoingFrame) => Effect.Effect<void>;
 
 const makeConnection = (url: string, beforeWrite: BeforeWrite) =>
   Effect.gen(function* () {
-    const inbound = yield* Queue.unbounded<string, Socket.SocketError>();
+    const inbound = yield* Queue.unbounded<string | Uint8Array, Socket.SocketError>();
     const sent = yield* Queue.unbounded<OutgoingFrame>();
     const closed = yield* Deferred.make<void>();
 
@@ -65,6 +65,7 @@ const makeConnection = (url: string, beforeWrite: BeforeWrite) =>
       sent,
       closed: Deferred.await(closed),
       receive: (frame: Schema.Json) => Queue.offer(inbound, JSON.stringify(frame)),
+      receiveFrame: (frame: string | Uint8Array) => Queue.offer(inbound, frame),
       close: (code: number) =>
         Queue.fail(
           inbound,

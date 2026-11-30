@@ -1,0 +1,854 @@
+import { describe, expect, expectTypeOf, test } from "bun:test";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Predicate,
+  Queue,
+  Redacted,
+  Schema,
+} from "effect";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { TestClock } from "effect/testing";
+
+import { DiscordConfig } from "@/config";
+import { DiscordGateway } from "@/gateway";
+import { MemoryShardStateStore } from "@/gateway/state-store";
+import {
+  Autocomplete,
+  Command,
+  Component,
+  getAttachmentOption,
+  getBoolOption,
+  getChannelOption,
+  getFocusedOption,
+  getIntOption,
+  getNumberOption,
+  getRoleOption,
+  getStringOption,
+  getSubcommand,
+  getUserOption,
+  InteractionContextError,
+  InteractionNotFoundError,
+  InteractionRouter,
+  interactionUser,
+  Modal,
+  type SelectComponentInteractionData,
+} from "@/interactions";
+import { ApplicationId } from "@/model/application";
+import { type Channel, ChannelId, type DMChannel, type GuildMessageChannel } from "@/model/channel";
+import { GatewayOpcode as Op } from "@/model/gateway";
+import { GuildId, type GuildMember } from "@/model/guild";
+import {
+  type ApplicationCommandInteractionData,
+  type ButtonComponentInteractionData,
+  type ChatInputCommandInteractionData,
+  Interaction,
+  InteractionCallbackType,
+  InteractionContextType,
+  type ModalSubmitInteractionData,
+} from "@/model/interaction";
+import { AttachmentId } from "@/model/message";
+import { RoleId } from "@/model/role";
+import { type User, UserId } from "@/model/user";
+import { DISCORD_API_URL, DiscordRest } from "@/rest";
+import { gatewayReady, makeMockGateway } from "../gateway/fixtures";
+
+const timestamp = "2026-01-01T00:00:00.000Z";
+const applicationId = Schema.decodeSync(ApplicationId)("920000000000000001");
+const guildId = Schema.decodeSync(GuildId)("100000000000000001");
+
+const userWire = {
+  id: "53908099506183680",
+  username: "mason",
+  discriminator: "0",
+  global_name: "Mason",
+  avatar: null,
+} as const;
+
+const memberWire = {
+  user: userWire,
+  roles: ["200000000000000001"],
+  joined_at: timestamp,
+  deaf: false,
+  mute: false,
+  flags: 0,
+  permissions: "2048",
+} as const;
+
+const guildTextChannelWire = {
+  id: "300000000000000001",
+  guild_id: "100000000000000001",
+  type: 0,
+  name: "general",
+} as const;
+
+const guildThreadChannelWire = {
+  id: "300000000000000005",
+  guild_id: "100000000000000001",
+  type: 11,
+  name: "support-thread",
+} as const;
+
+const guildForumChannelWire = {
+  id: "300000000000000002",
+  guild_id: "100000000000000001",
+  type: 15,
+  name: "help-forum",
+} as const;
+
+const dmChannelWire = {
+  id: "300000000000000003",
+  type: 1,
+  recipients: [userWire],
+} as const;
+
+const groupDmChannelWire = {
+  id: "300000000000000004",
+  type: 3,
+  recipients: [userWire],
+  owner_id: userWire.id,
+} as const;
+
+const messageWire = {
+  id: "500000000000000001",
+  channel_id: guildTextChannelWire.id,
+  author: userWire,
+  content: "Pick an action",
+  timestamp,
+  edited_timestamp: null,
+  tts: false,
+  mention_everyone: false,
+  mentions: [],
+  mention_roles: [],
+  attachments: [],
+  embeds: [],
+  pinned: false,
+  type: 0,
+} as const;
+
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
+const decodeInteraction = Schema.decodeUnknownSync(Interaction);
+
+const guildCommandWire = (
+  name: string,
+  options: ReadonlyArray<Schema.Json> = [],
+  overrides: Record<string, Schema.Json> = {},
+) => ({
+  id: "900000000000000001",
+  application_id: "920000000000000001",
+  type: 2,
+  token: "guild-cmd-token",
+  version: 1,
+  guild_id: "100000000000000001",
+  channel_id: guildTextChannelWire.id,
+  channel: guildTextChannelWire,
+  member: memberWire,
+  context: 0,
+  authorizing_integration_owners: { "0": "100000000000000001" },
+  data: {
+    id: "910000000000000001",
+    name,
+    type: 1,
+    guild_id: "100000000000000001",
+    options,
+  },
+  ...overrides,
+});
+
+const dmCommandWire = (name: string, overrides: Record<string, Schema.Json> = {}) => ({
+  id: "900000000000000002",
+  application_id: "920000000000000001",
+  type: 2,
+  token: "dm-cmd-token",
+  version: 1,
+  channel_id: dmChannelWire.id,
+  channel: dmChannelWire,
+  user: userWire,
+  context: 1,
+  authorizing_integration_owners: { "1": userWire.id },
+  data: {
+    id: "910000000000000002",
+    name,
+    type: 1,
+  },
+  ...overrides,
+});
+
+const pingWire = {
+  id: "900000000000000003",
+  application_id: "920000000000000001",
+  type: 1,
+  token: "ping-token",
+  version: 1,
+} as const;
+
+const buttonWire = (customId: string) => ({
+  id: "900000000000000004",
+  application_id: "920000000000000001",
+  type: 3,
+  token: "btn-token",
+  version: 1,
+  guild_id: "100000000000000001",
+  channel_id: guildTextChannelWire.id,
+  channel: guildTextChannelWire,
+  member: memberWire,
+  message: messageWire,
+  data: {
+    custom_id: customId,
+    component_type: 2,
+  },
+});
+
+const stringSelectWire = (customId: string, values: ReadonlyArray<string>) => ({
+  id: "900000000000000005",
+  application_id: "920000000000000001",
+  type: 3,
+  token: "sel-token",
+  version: 1,
+  user: userWire,
+  message: messageWire,
+  data: {
+    custom_id: customId,
+    component_type: 3,
+    values,
+  },
+});
+
+const modalWire = (customId: string, value: string) => ({
+  id: "900000000000000006",
+  application_id: "920000000000000001",
+  type: 5,
+  token: "modal-token",
+  version: 1,
+  user: userWire,
+  data: {
+    custom_id: customId,
+    components: [
+      {
+        type: 1,
+        components: [{ type: 4, custom_id: "reason", value }],
+      },
+    ],
+  },
+});
+
+const autocompleteWire = (name: string, options: ReadonlyArray<Schema.Json>) => ({
+  id: "900000000000000007",
+  application_id: "920000000000000001",
+  type: 4,
+  token: "auto-token",
+  version: 1,
+  user: userWire,
+  data: {
+    id: "910000000000000007",
+    name,
+    type: 1,
+    options,
+  },
+});
+
+class GreetingPrefix extends Context.Service<GreetingPrefix, string>()("test/GreetingPrefix") {}
+
+describe("interactionUser and typed option extractors", () => {
+  test("interactionUser extracts from member.user, top-level user, or none for Ping", () => {
+    const guildInteraction = decodeInteraction(guildCommandWire("ping"));
+    const dmInteraction = decodeInteraction(dmCommandWire("dm-ping"));
+    const pingInteraction = decodeInteraction(pingWire);
+
+    const guildUser = interactionUser(guildInteraction);
+    const dmUser = interactionUser(dmInteraction);
+    const pingUser = interactionUser(pingInteraction);
+
+    expect(Option.isSome(guildUser)).toBe(true);
+
+    if (Option.isSome(guildUser)) {
+      expect(guildUser.value.username).toBe("mason");
+    }
+
+    expect(Option.isSome(dmUser)).toBe(true);
+    expect(pingUser).toEqual(Option.none());
+  });
+
+  test("extracts all typed options recursively across SubCommandGroup and SubCommand", () => {
+    const interaction = decodeInteraction(
+      guildCommandWire("admin", [
+        {
+          type: 2,
+          name: "members",
+          options: [
+            {
+              type: 1,
+              name: "timeout",
+              options: [
+                { type: 3, name: "reason", value: "spamming" },
+                { type: 4, name: "minutes", value: 15 },
+                { type: 10, name: "multiplier", value: 1.5 },
+                { type: 5, name: "silent", value: true },
+                { type: 6, name: "target", value: "53908099506183680" },
+                { type: 7, name: "channel", value: "300000000000000001" },
+                { type: 8, name: "role", value: "200000000000000001" },
+                { type: 11, name: "evidence", value: "600000000000000001" },
+              ],
+            },
+          ],
+        },
+      ]),
+    );
+
+    if (interaction.type !== 2) {
+      throw new Error("Expected ApplicationCommandInteraction");
+    }
+
+    const sub = getSubcommand(interaction.data);
+    expect(Option.isSome(sub)).toBe(true);
+
+    if (Option.isSome(sub)) {
+      expect(sub.value.group).toEqual(Option.some("members"));
+      expect(sub.value.name).toBe("timeout");
+      expect(getStringOption(sub.value.options, "reason")).toEqual(Option.some("spamming"));
+    }
+
+    expect(getStringOption(interaction.data, "reason")).toEqual(Option.some("spamming"));
+    expect(getIntOption(interaction.data, "minutes")).toEqual(Option.some(15));
+    expect(getNumberOption(interaction.data, "multiplier")).toEqual(Option.some(1.5));
+    expect(getBoolOption(interaction.data, "silent")).toEqual(Option.some(true));
+    expect(getUserOption(interaction.data, "target")).toEqual(
+      Option.some(Schema.decodeSync(UserId)("53908099506183680")),
+    );
+    expect(getChannelOption(interaction.data, "channel")).toEqual(
+      Option.some(Schema.decodeSync(ChannelId)("300000000000000001")),
+    );
+    expect(getRoleOption(interaction.data, "role")).toEqual(
+      Option.some(Schema.decodeSync(RoleId)("200000000000000001")),
+    );
+    expect(getAttachmentOption(interaction.data, "evidence")).toEqual(
+      Option.some(Schema.decodeSync(AttachmentId)("600000000000000001")),
+    );
+    expect(getIntOption(interaction.data, "reason")).toEqual(Option.none());
+    expect(getStringOption(interaction.data, "missing")).toEqual(Option.none());
+  });
+
+  test("extracts direct SubCommand and ignores focused non-numeric autocomplete numbers", () => {
+    const directSub = decodeInteraction(
+      guildCommandWire("config", [
+        {
+          type: 1,
+          name: "view",
+          options: [{ type: 3, name: "section", value: "logs" }],
+        },
+      ]),
+    );
+
+    if (directSub.type !== 2) {
+      throw new Error("Expected ApplicationCommandInteraction");
+    }
+
+    const sub = getSubcommand(directSub.data);
+    expect(Option.isSome(sub)).toBe(true);
+
+    if (Option.isSome(sub)) {
+      expect(sub.value.group).toEqual(Option.none());
+      expect(sub.value.name).toBe("view");
+    }
+
+    const focusedAuto = decodeInteraction(
+      autocompleteWire("search", [
+        {
+          type: 2,
+          name: "items",
+          options: [
+            {
+              type: 1,
+              name: "find",
+              options: [{ type: 4, name: "limit", value: "12a", focused: true }],
+            },
+          ],
+        },
+      ]),
+    );
+
+    if (focusedAuto.type !== 4) {
+      throw new Error("Expected ApplicationCommandAutocompleteInteraction");
+    }
+
+    expect(getIntOption(focusedAuto.data, "limit")).toEqual(Option.none());
+    expect(getFocusedOption(focusedAuto.data)).toEqual(
+      Option.some({ type: 4, name: "limit", value: "12a", focused: true }),
+    );
+  });
+});
+
+describe("Command context narrowing and router dispatch", () => {
+  test("narrows guild, dm, and global command context types and rejects mismatched contexts", async () => {
+    const guildCmd = Command.guild({
+      definition: { name: "guild-only", description: "Runs in guild message channels" },
+      handler: (ctx) => {
+        expectTypeOf(ctx.guildId).toEqualTypeOf<GuildId>();
+        expectTypeOf(ctx.member).toEqualTypeOf<GuildMember>();
+        expectTypeOf(ctx.user).toEqualTypeOf<User>();
+        expectTypeOf(ctx.channel).toEqualTypeOf<GuildMessageChannel>();
+        expectTypeOf(ctx.data).toEqualTypeOf<ApplicationCommandInteractionData>();
+
+        return Effect.map(GreetingPrefix, (prefix) => ({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: { content: `${prefix} ${ctx.user.username} in #${ctx.channel.name ?? "channel"}` },
+        }));
+      },
+    });
+
+    const dmCmd = Command.dm({
+      definition: { name: "dm-only", description: "Runs in DMs" },
+      handler: (ctx) => {
+        expectTypeOf(ctx.user).toEqualTypeOf<User>();
+        expectTypeOf(ctx.channel).toEqualTypeOf<DMChannel>();
+        expectTypeOf(ctx.data).toEqualTypeOf<ApplicationCommandInteractionData>();
+
+        return Effect.succeed({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: { content: `dm:${ctx.user.username}:${ctx.channel.id}` },
+        });
+      },
+    });
+
+    const globalCmd = Command.global({
+      definition: { name: "everywhere", description: "Runs anywhere" },
+      handler: (ctx) => {
+        expectTypeOf(ctx.user).toEqualTypeOf<User>();
+        expectTypeOf(ctx.channel).toEqualTypeOf<Option.Option<Channel>>();
+        expectTypeOf(ctx.guildId).toEqualTypeOf<Option.Option<GuildId>>();
+        expectTypeOf(ctx.member).toEqualTypeOf<Option.Option<GuildMember>>();
+
+        return Effect.succeed({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: {
+            content: Option.isSome(ctx.guildId) ? "from-guild" : "from-dm",
+          },
+        });
+      },
+    });
+
+    const router = InteractionRouter.make({
+      commands: [guildCmd, dmCmd, globalCmd],
+    });
+
+    const runWithPrefix = <A, E>(effect: Effect.Effect<A, E, GreetingPrefix>) =>
+      Effect.runPromise(effect.pipe(Effect.provideService(GreetingPrefix, "Hello")));
+
+    const pingResult = await runWithPrefix(router.dispatch(decodeInteraction(pingWire)));
+    expect(pingResult).toEqual({ type: InteractionCallbackType.enums.Pong });
+
+    const guildResult = await runWithPrefix(
+      router.dispatch(decodeInteraction(guildCommandWire("guild-only"))),
+    );
+
+    expect(guildResult).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "Hello mason in #general" },
+    });
+
+    const guildThreadResult = await runWithPrefix(
+      router.dispatch(
+        decodeInteraction(
+          guildCommandWire("guild-only", [], {
+            channel_id: guildThreadChannelWire.id,
+            channel: guildThreadChannelWire,
+          }),
+        ),
+      ),
+    );
+
+    expect(guildThreadResult).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "Hello mason in #support-thread" },
+    });
+
+    const dmResult = await runWithPrefix(
+      router.dispatch(decodeInteraction(dmCommandWire("dm-only"))),
+    );
+
+    expect(dmResult).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: `dm:mason:${dmChannelWire.id}` },
+    });
+
+    const globalInGuild = await runWithPrefix(
+      router.dispatch(decodeInteraction(guildCommandWire("everywhere"))),
+    );
+
+    const globalInDm = await runWithPrefix(
+      router.dispatch(decodeInteraction(dmCommandWire("everywhere"))),
+    );
+
+    expect(globalInGuild).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "from-guild" },
+    });
+    expect(globalInDm).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "from-dm" },
+    });
+
+    const guildCmdInDm = await runWithPrefix(
+      router.dispatch(decodeInteraction(dmCommandWire("guild-only"))).pipe(Effect.flip),
+    );
+
+    const guildCmdInForum = await runWithPrefix(
+      router
+        .dispatch(
+          decodeInteraction(
+            guildCommandWire("guild-only", [], {
+              channel_id: guildForumChannelWire.id,
+              channel: guildForumChannelWire,
+            }),
+          ),
+        )
+        .pipe(Effect.flip),
+    );
+
+    const guildCmdUserInstall = await runWithPrefix(
+      router
+        .dispatch(
+          decodeInteraction(
+            guildCommandWire("guild-only", [], {
+              authorizing_integration_owners: { "1": userWire.id },
+            }),
+          ),
+        )
+        .pipe(Effect.flip),
+    );
+
+    const dmCmdInGuild = await runWithPrefix(
+      router.dispatch(decodeInteraction(guildCommandWire("dm-only"))).pipe(Effect.flip),
+    );
+
+    const dmCmdInGroupDm = await runWithPrefix(
+      router
+        .dispatch(
+          decodeInteraction(
+            dmCommandWire("dm-only", {
+              channel_id: groupDmChannelWire.id,
+              channel: groupDmChannelWire,
+              context: InteractionContextType.enums.PrivateChannel,
+            }),
+          ),
+        )
+        .pipe(Effect.flip),
+    );
+
+    const unknownCmd = await runWithPrefix(
+      router.dispatch(decodeInteraction(guildCommandWire("missing"))).pipe(Effect.flip),
+    );
+
+    expect(guildCmdInDm).toBeInstanceOf(InteractionContextError);
+    expect(guildCmdInForum).toBeInstanceOf(InteractionContextError);
+    expect(guildCmdUserInstall).toBeInstanceOf(InteractionContextError);
+    expect(dmCmdInGuild).toBeInstanceOf(InteractionContextError);
+    expect(dmCmdInGroupDm).toBeInstanceOf(InteractionContextError);
+    expect(unknownCmd).toBeInstanceOf(InteractionNotFoundError);
+  });
+
+  test("dispatches button, select, modal, and autocomplete exact and predicate matchers", async () => {
+    const router = InteractionRouter.make({
+      components: [
+        Component.button("confirm", (ctx) => {
+          expectTypeOf(ctx.data).toEqualTypeOf<ButtonComponentInteractionData>();
+
+          return Effect.succeed({
+            type: InteractionCallbackType.enums.UpdateMessage,
+            data: { content: `clicked:${ctx.data.customId}` },
+          });
+        }),
+        Component.select(
+          (id) => id.startsWith("role:"),
+          (ctx) => {
+            expectTypeOf(ctx.data).toEqualTypeOf<SelectComponentInteractionData>();
+
+            return Effect.succeed({
+              type: InteractionCallbackType.enums.ChannelMessageWithSource,
+              data: { content: `selected:${ctx.data.customId}:${ctx.data.values.join(",")}` },
+            });
+          },
+        ),
+      ],
+      modals: [
+        Modal.submit("feedback", (ctx) => {
+          expectTypeOf(ctx.data).toEqualTypeOf<ModalSubmitInteractionData>();
+
+          return Effect.succeed({
+            type: InteractionCallbackType.enums.ChannelMessageWithSource,
+            data: { content: `modal:${ctx.data.customId}` },
+          });
+        }),
+      ],
+      autocompletes: [
+        Autocomplete.handle(
+          (name) => name === "search",
+          (ctx) => {
+            expectTypeOf(ctx.data).toEqualTypeOf<ChatInputCommandInteractionData>();
+
+            const query = Option.match(ctx.focused, {
+              onNone: () => "",
+              onSome: (opt) => String(opt.value),
+            });
+
+            return Effect.succeed({
+              type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+              data: {
+                choices: [{ name: `Result for ${query}`, value: query }],
+              },
+            });
+          },
+        ),
+      ],
+    });
+
+    const btnRes = await Effect.runPromise(
+      router.dispatch(decodeInteraction(buttonWire("confirm"))),
+    );
+
+    const selRes = await Effect.runPromise(
+      router.dispatch(decodeInteraction(stringSelectWire("role:colors", ["red", "blue"]))),
+    );
+
+    const modalRes = await Effect.runPromise(
+      router.dispatch(decodeInteraction(modalWire("feedback", "great"))),
+    );
+
+    const autoRes = await Effect.runPromise(
+      router.dispatch(
+        decodeInteraction(
+          autocompleteWire("search", [{ type: 3, name: "query", value: "eff", focused: true }]),
+        ),
+      ),
+    );
+
+    const unmatchedBtn = await Effect.runPromise(
+      router
+        .dispatch(decodeInteraction(buttonWire("role:should-not-match-select")))
+        .pipe(Effect.flip),
+    );
+
+    expect(btnRes).toEqual({
+      type: InteractionCallbackType.enums.UpdateMessage,
+      data: { content: "clicked:confirm" },
+    });
+    expect(selRes).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "selected:role:colors:red,blue" },
+    });
+    expect(modalRes).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "modal:feedback" },
+    });
+    expect(autoRes).toEqual({
+      type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+      data: { choices: [{ name: "Result for eff", value: "eff" }] },
+    });
+    expect(unmatchedBtn).toBeInstanceOf(InteractionNotFoundError);
+  });
+
+  test("syncGlobal and syncGuild overwrite commands via DiscordRest", async () => {
+    const requests: Array<{ url: string; body: Schema.Json }> = [];
+
+    const http = HttpClient.make((request) =>
+      Effect.sync(() => {
+        const url = Option.getOrThrow(HttpClientRequest.toUrl(request)).toString();
+
+        const body = Predicate.isTagged(request.body, "Uint8Array")
+          ? decodeJson(new TextDecoder().decode(request.body.body))
+          : null;
+
+        requests.push({ url, body });
+
+        return HttpClientResponse.fromWeb(request, Response.json([]));
+      }),
+    );
+
+    const router = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "ban", description: "Ban a member" },
+          handler: () => Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+        }),
+        Command.dm({
+          definition: { name: "inbox", description: "DM settings" },
+          handler: () => Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+        }),
+        Command.global({
+          definition: { name: "help", description: "Show help" },
+          handler: () => Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+        }),
+      ],
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* router.syncGlobal(applicationId);
+        yield* router.syncGuild(applicationId, guildId);
+      }).pipe(
+        Effect.provide(
+          DiscordRest.layer(Redacted.make("bot-token")).pipe(
+            Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+          ),
+        ),
+      ),
+    );
+
+    expect(requests).toEqual([
+      {
+        url: `${DISCORD_API_URL}/applications/${applicationId}/commands`,
+        body: [
+          { name: "ban", description: "Ban a member", integration_types: [0], contexts: [0] },
+          { name: "inbox", description: "DM settings", contexts: [1] },
+          { name: "help", description: "Show help" },
+        ],
+      },
+      {
+        url: `${DISCORD_API_URL}/applications/${applicationId}/guilds/${guildId}/commands`,
+        body: [
+          { name: "ban", description: "Ban a member" },
+          { name: "help", description: "Show help" },
+        ],
+      },
+    ]);
+  });
+
+  test("handleGateway listens on InteractionCreate and responds via rest.interactions.createResponse", async () => {
+    const token = Redacted.make("gateway-router-token");
+    const hello = { op: Op.Hello, d: { heartbeat_interval: 40_000 } };
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const mock = yield* makeMockGateway;
+          const responseSent = yield* Deferred.make<void>();
+          const errorLogged = yield* Deferred.make<void>();
+
+          const seenCalls: Array<{
+            url: string;
+            auth: Option.Option<string>;
+            payload: Schema.Json;
+          }> = [];
+
+          const seenErrors: Array<string> = [];
+
+          const http = HttpClient.make((request) =>
+            Effect.gen(function* () {
+              const url = Option.getOrThrow(HttpClientRequest.toUrl(request)).toString();
+
+              if (url.endsWith("/gateway/bot")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    url: "wss://gateway.discord.test/",
+                    shards: 1,
+                    session_start_limit: {
+                      total: 1_000,
+                      remaining: 1_000,
+                      reset_after: 900_000,
+                      max_concurrency: 1,
+                    },
+                  }),
+                );
+              }
+
+              const payload = Predicate.isTagged(request.body, "Uint8Array")
+                ? decodeJson(new TextDecoder().decode(request.body.body))
+                : null;
+
+              seenCalls.push({
+                url,
+                auth: Option.fromUndefinedOr(request.headers["authorization"]),
+                payload,
+              });
+
+              yield* Deferred.succeed(responseSent, undefined);
+
+              return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }));
+            }),
+          );
+
+          const restLayer = DiscordRest.layer(token).pipe(
+            Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+          );
+
+          const gatewayLayer = DiscordGateway.layerWithDependencies.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                DiscordConfig.layer({ token }),
+                restLayer,
+                mock.layer,
+                MemoryShardStateStore,
+              ),
+            ),
+          );
+
+          const services = yield* Layer.build(Layer.merge(restLayer, gatewayLayer));
+          const socket = yield* Queue.take(mock.connections);
+          yield* socket.receive(hello);
+          yield* Queue.take(socket.sent);
+          yield* socket.receive({ op: Op.Dispatch, t: "READY", s: 1, d: gatewayReady });
+
+          const router = InteractionRouter.make({
+            commands: [
+              Command.guild({
+                definition: { name: "wave", description: "Wave in guild" },
+                handler: ({ user, channel }) =>
+                  Effect.succeed({
+                    type: InteractionCallbackType.enums.ChannelMessageWithSource,
+                    data: { content: `hi ${user.username} in ${channel.name ?? ""}` },
+                  }),
+              }),
+            ],
+            onError: (error) =>
+              Effect.sync(() => {
+                seenErrors.push(error._tag);
+              }).pipe(Effect.andThen(Deferred.succeed(errorLogged, undefined)), Effect.asVoid),
+          });
+
+          const listenerFiber = yield* router.handleGateway.pipe(
+            Effect.provide(services),
+            Effect.forkChild,
+          );
+
+          yield* TestClock.adjust(0);
+
+          yield* socket.receive({
+            op: Op.Dispatch,
+            t: "INTERACTION_CREATE",
+            s: 2,
+            d: guildCommandWire("unknown-cmd"),
+          });
+
+          yield* Deferred.await(errorLogged);
+          expect(seenErrors).toEqual(["InteractionNotFoundError"]);
+
+          yield* socket.receive({
+            op: Op.Dispatch,
+            t: "INTERACTION_CREATE",
+            s: 3,
+            d: guildCommandWire("wave"),
+          });
+
+          yield* Deferred.await(responseSent);
+          yield* Fiber.interrupt(listenerFiber);
+
+          expect(seenCalls).toEqual([
+            {
+              url: `${DISCORD_API_URL}/interactions/900000000000000001/guild-cmd-token/callback`,
+              auth: Option.none(),
+              payload: {
+                type: InteractionCallbackType.enums.ChannelMessageWithSource,
+                data: { content: "hi mason in general" },
+              },
+            },
+          ]);
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    );
+  });
+});

@@ -740,4 +740,28 @@ test("Shared payload schemas validate DataUri, GatewayInfo, and Pagination.befor
 
   expect(() => Schema.encodeSync(CursorQuery)({ before: messageId, after: messageId })).toThrow();
   expect(() => Schema.encodeSync(CursorQuery)({ limit: 51 })).toThrow();
+
+  const RedactedRoute = Route.named("RedactedRoute", {
+    params: Schema.Struct({
+      webhookId: Schema.String,
+      token: Schema.RedactedFromValue(Schema.String),
+    }),
+    path: "/webhooks/{webhookId}/{token}",
+    rateLimit: RateLimit.withoutGlobal(RateLimit.major("webhookId", "token")),
+  });
+
+  const directFirst = Route.make("RedactedRoute", RedactedRoute, {
+    webhookId: "wh-1",
+    token: Redacted.make("secret-alpha"),
+  });
+
+  const directSecond = Route.make("RedactedRoute", RedactedRoute, {
+    webhookId: "wh-1",
+    token: Redacted.make("secret-beta"),
+  });
+
+  expect(directFirst.path).toBe("/webhooks/wh-1/secret-alpha");
+  expect(directSecond.path).toBe("/webhooks/wh-1/secret-beta");
+  expect(directFirst.rateLimit.major).toEqual(Option.some(["wh-1", "secret-alpha"]));
+  expect(directSecond.rateLimit.major).toEqual(Option.some(["wh-1", "secret-beta"]));
 });

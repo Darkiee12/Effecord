@@ -1,0 +1,158 @@
+import { Buffer } from "node:buffer";
+import * as zlib from "node:zlib";
+
+import { Effect, Match, Option, Predicate, Schema, type Scope } from "effect";
+
+export const GatewayCompression = Schema.Literals(["none", "zlib-stream", "zstd-stream"]);
+
+export type GatewayCompression = typeof GatewayCompression.Type;
+
+export class GatewayDecompressionError extends Schema.TaggedError<GatewayDecompressionError>()(
+  "GatewayDecompressionError",
+  { cause: Schema.Unknown },
+) {}
+
+export type GatewayTransportFrame = string | Uint8Array;
+
+export interface GatewayDecompressor {
+  /**
+   * Feeds one WebSocket frame into the per-connection decompressor. Returns `Option.none()` while a
+   * `zlib-stream` payload is still incomplete, and the UTF-8 JSON text once a full payload arrived.
+   */
+  readonly decode: (
+    frame: GatewayTransportFrame,
+  ) => Effect.Effect<Option.Option<string>, GatewayDecompressionError>;
+}
+
+const SYNC_FLUSH_SUFFIX = Uint8Array.of(0x00, 0x00, 0xff, 0xff);
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+const decodeUtf8 = (bytes: Uint8Array) =>
+  Effect.try({
+    try: () => utf8.decode(bytes),
+    catch: (cause) => new GatewayDecompressionError({ cause }),
+  });
+
+const decodeText = (bytes: Uint8Array) => decodeUtf8(bytes).pipe(Effect.map(Option.some));
+
+const passthrough = (frame: GatewayTransportFrame) =>
+  Predicate.isString(frame) ? Effect.succeed(Option.some(frame)) : decodeText(frame);
+
+interface DecompressStream {
+  readonly stream: zlib.Inflate | zlib.ZstdDecompress;
+  readonly flush: number;
+  readonly failure: () => Option.Option<Error>;
+}
+
+const openTransform = (
+  create: () => zlib.Inflate | zlib.ZstdDecompress,
+  flush: number,
+): Effect.Effect<DecompressStream, never, Scope.Scope> =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const stream = create();
+      let failure: Option.Option<Error> = Option.none();
+
+      stream.on("error", (error: Error) => {
+        failure = Option.some(error);
+      });
+
+      return { stream, flush, failure: () => failure };
+    }),
+    ({ stream }) =>
+      Effect.sync(() => {
+        stream.destroy();
+      }),
+  );
+
+const transform = (compressed: DecompressStream, bytes: Uint8Array) =>
+  Effect.suspend(() =>
+    Option.match(compressed.failure(), {
+      onSome: (cause) => Effect.fail(new GatewayDecompressionError({ cause })),
+      onNone: () =>
+        Effect.callback<Uint8Array, GatewayDecompressionError>((resume) => {
+          const chunks: Array<Uint8Array> = [];
+          const onData = (chunk: Uint8Array) => {
+            chunks.push(chunk);
+          };
+          const onError = (cause: Error) => {
+            cleanup();
+            resume(Effect.fail(new GatewayDecompressionError({ cause })));
+          };
+          const cleanup = () => {
+            compressed.stream.off("data", onData);
+            compressed.stream.off("error", onError);
+          };
+
+          compressed.stream.on("data", onData);
+          compressed.stream.on("error", onError);
+          compressed.stream.write(bytes);
+          compressed.stream.flush(compressed.flush, () => {
+            cleanup();
+            resume(Effect.succeed(Buffer.concat(chunks)));
+          });
+
+          return Effect.sync(cleanup);
+        }),
+    }),
+  );
+
+const endsWithSyncFlush = (tail: Uint8Array) =>
+  tail.length === SYNC_FLUSH_SUFFIX.length &&
+  SYNC_FLUSH_SUFFIX.every((byte, index) => tail[index] === byte);
+
+const makeZlibStream = Effect.gen(function* () {
+  const inflate = yield* openTransform(() => zlib.createInflate(), zlib.constants.Z_SYNC_FLUSH);
+  let pending: Array<Uint8Array> = [];
+  let tail: Uint8Array = new Uint8Array();
+
+  const decode = (frame: GatewayTransportFrame) => {
+    if (Predicate.isString(frame)) return Effect.succeed(Option.some(frame));
+
+    return Effect.suspend(() => {
+      if (frame.length === 0) return Effect.succeed(Option.none<string>());
+
+      pending.push(frame);
+      tail = Buffer.concat([tail, frame]).subarray(-SYNC_FLUSH_SUFFIX.length);
+
+      if (!endsWithSyncFlush(tail)) return Effect.succeed(Option.none<string>());
+
+      const payload = Buffer.concat(pending);
+      pending = [];
+      tail = new Uint8Array();
+
+      return transform(inflate, payload).pipe(Effect.flatMap(decodeText));
+    });
+  };
+
+  return { decode } satisfies GatewayDecompressor;
+});
+
+const makeZstdStream = Effect.gen(function* () {
+  const zstd = yield* openTransform(
+    () => zlib.createZstdDecompress(),
+    zlib.constants.ZSTD_e_flush,
+  );
+
+  const decode = (frame: GatewayTransportFrame) =>
+    Predicate.isString(frame)
+      ? Effect.succeed(Option.some(frame))
+      : transform(zstd, frame).pipe(Effect.flatMap(decodeText));
+
+  return { decode } satisfies GatewayDecompressor;
+});
+
+/**
+ * Opens a decompressor bound to the current `Scope`. Open exactly one per WebSocket connection:
+ * `zlib-stream` and `zstd-stream` keep a persistent compression context that Discord resets on every
+ * new connection, so a reconnect must never reuse the previous decompressor.
+ */
+export const makeGatewayDecompressor = (
+  compression: GatewayCompression,
+): Effect.Effect<GatewayDecompressor, never, Scope.Scope> =>
+  Match.value(compression).pipe(
+    Match.when("none", () => Effect.succeed({ decode: passthrough })),
+    Match.when("zlib-stream", () => makeZlibStream),
+    Match.when("zstd-stream", () => makeZstdStream),
+    Match.exhaustive,
+  );

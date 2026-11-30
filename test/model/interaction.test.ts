@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
-import { Schema } from "effect";
+import { Predicate, Redacted, Schema } from "effect";
 
 import { ChannelId } from "@/model/channel";
 import {
@@ -28,6 +28,7 @@ import {
   InteractionCallbackType,
   InteractionContextType,
   InteractionId,
+  InteractionToken,
   InteractionType,
   Locale,
   LocalizationMap,
@@ -38,6 +39,8 @@ import {
 import { AttachmentId, MessageId } from "@/model/message";
 import { RoleId } from "@/model/role";
 import { UserId } from "@/model/user";
+
+const redactedString: (value: Redacted.Redacted<string>) => string = String;
 
 const timestamp = "2026-01-01T00:00:00.000Z";
 
@@ -417,6 +420,14 @@ describe("interaction schemas", () => {
     }
 
     expectTypeOf(decoded).toEqualTypeOf<PingInteraction>();
+    expectTypeOf(decoded.token).toEqualTypeOf<InteractionToken>();
+    expect(Redacted.isRedacted(decoded.token)).toBe(true);
+    expect(Redacted.value(decoded.token)).toBe("ping-token");
+    expect(redactedString(decoded.token)).toBe("<redacted:InteractionToken>");
+    expect(
+      JSON.stringify(decoded, (_, value) => (Predicate.isBigInt(value) ? String(value) : value)),
+    ).not.toContain("ping-token");
+    expect(Schema.encodeSync(InteractionToken)(Redacted.make("ping-token"))).toBe("ping-token");
     expect(Schema.encodeSync(Interaction)(decoded)).toEqual(wire);
   });
 
@@ -830,9 +841,14 @@ describe("interaction schemas", () => {
         data: { custom_id: "sel", component_type: 3 },
       },
       { id: "900", application_id: "800", type: 5, token: "t", version: 1 },
+      { id: "900", application_id: "800", type: 1, token: "", version: 1 },
+      { id: "900", application_id: "800", type: 1, token: "\uD800", version: 1 },
     ]) {
       expect(() => Schema.decodeUnknownSync(Interaction)(malformed)).toThrow();
     }
+
+    expect(() => Schema.encodeSync(InteractionToken)(Redacted.make(""))).toThrow();
+    expect(() => Schema.encodeSync(InteractionToken)(Redacted.make("\uD800"))).toThrow();
   });
 });
 

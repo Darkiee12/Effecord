@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
-import { DateTime, Schema } from "effect";
+import { DateTime, Predicate, Redacted, Schema } from "effect";
 import {
   Application,
   ApplicationEventWebhookStatus,
@@ -8,7 +8,7 @@ import {
   Team,
   TeamMembershipState,
 } from "@/model/application";
-import { Webhook, WebhookId, WebhookType } from "@/model/webhook";
+import { Webhook, WebhookId, WebhookToken, WebhookType } from "@/model/webhook";
 import {
   ExtendedInvite,
   GuildInviteFlags,
@@ -72,6 +72,9 @@ describe("application resource", () => {
     expect(app.team?.members[0]?.membershipState).toBe(TeamMembershipState.enums.Accepted);
     expect(app.flags?.has("GatewayPresenceLimited")).toBe(true);
     expect(app.flagsNew?.has("GatewayPresenceLimited")).toBe(true);
+    expect(Redacted.isRedacted(app.verifyKey)).toBe(false);
+    expect(app.verifyKey).toBe(wire.verify_key);
+    expectTypeOf<Application["verifyKey"]>().toEqualTypeOf<string>();
     expect(Schema.encodeSync(Application)(app)).toEqual(wire);
     expectTypeOf<Application["id"]>().toEqualTypeOf<ApplicationId>();
     expectTypeOf<NonNullable<Application["team"]>>().toEqualTypeOf<Team>();
@@ -120,8 +123,28 @@ describe("webhook resource", () => {
 
     const webhook = Schema.decodeSync(Webhook)(wire);
     expect(webhook.type).toBe(WebhookType.enums.Incoming);
+    expect(Redacted.isRedacted(webhook.token)).toBe(true);
+
+    if (!Redacted.isRedacted(webhook.token)) {
+      throw new Error("Expected redacted webhook token");
+    }
+
+    const redactedString: (value: Redacted.Redacted<string>) => string = String;
+
+    expect(Redacted.value(webhook.token)).toBe("test-webhook-token");
+    expect(redactedString(webhook.token)).toBe("<redacted:WebhookToken>");
+    expect(
+      JSON.stringify(webhook, (_, value) => (Predicate.isBigInt(value) ? String(value) : value)),
+    ).not.toContain("test-webhook-token");
     expect(Schema.encodeSync(Webhook)(webhook)).toEqual(wire);
+    expect(Schema.encodeSync(WebhookToken)(Redacted.make("test-webhook-token"))).toBe(
+      "test-webhook-token",
+    );
     expectTypeOf<Webhook["id"]>().toEqualTypeOf<WebhookId>();
+    expectTypeOf<Webhook["token"]>().toEqualTypeOf<WebhookToken | undefined>();
+    expect(() => Schema.decodeSync(WebhookToken)("")).toThrow();
+    expect(() => Schema.decodeSync(WebhookToken)("\uD800")).toThrow();
+    expect(() => Schema.encodeSync(WebhookToken)(Redacted.make(""))).toThrow();
   });
 
   test("roundtrips a channel follower webhook with source partials", () => {

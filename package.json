@@ -10,7 +10,9 @@
     "./cache": "./src/cache/index.ts",
     "./model": "./src/model/index.ts",
     "./model/snowflake": "./src/model/snowflake.ts",
-    "./model/*": "./src/model/*/index.ts"
+    "./model/*": "./src/model/*/index.ts",
+    "./interactions": "./src/interactions/index.ts",
+    "./util": "./src/util/index.ts"
   },
   "scripts": {
     "typecheck": "bun check",

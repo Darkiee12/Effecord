@@ -73,6 +73,7 @@ const WakeKey = Data.taggedEnum<WakeKey>();
 const IDLE_BUCKET_TTL_MILLIS = 5 * 60 * 1_000;
 const INVALID_REQUEST_WINDOW_MILLIS = 10 * 60 * 1_000;
 const DEFAULT_INVALID_REQUEST_LIMIT = 9_500;
+const DEFAULT_GLOBAL_RATE_LIMIT = 50;
 
 type Command = Data.TaggedEnum<{
   Acquire: {
@@ -146,7 +147,10 @@ const retryDelayMillis = (headers: RateLimitHeaders): number =>
     ),
   );
 
-const makeCoordinator = Effect.fnUntraced(function* (invalidRequestLimit: number) {
+const makeCoordinator = Effect.fnUntraced(function* (
+  invalidRequestLimit: number,
+  globalLimit: number,
+) {
   const inbox = yield* Queue.bounded<Command>(1_024);
   const ids = yield* Ref.make(0);
 
@@ -267,7 +271,7 @@ const makeCoordinator = Effect.fnUntraced(function* (invalidRequestLimit: number
 
     const globalDeadline = Math.max(
       globalBlockedUntil,
-      globalAdmissions.length === 50
+      globalAdmissions.length >= globalLimit
         ? Option.match(Arr.head(globalAdmissions), {
             onNone: () => 0,
             onSome: (oldest) => oldest + 1_000,
@@ -306,7 +310,7 @@ const makeCoordinator = Effect.fnUntraced(function* (invalidRequestLimit: number
         }),
       );
 
-      if (globalAdmissions.length === 50) {
+      if (globalAdmissions.length >= globalLimit) {
         globalBlocked = true;
         yield* Option.match(Arr.head(globalAdmissions), {
           onNone: () => Effect.void,
@@ -381,7 +385,7 @@ const makeCoordinator = Effect.fnUntraced(function* (invalidRequestLimit: number
         }),
       );
 
-      if (countsTowardGlobal(waiter.route) && globalAdmissions.length === 50) {
+      if (countsTowardGlobal(waiter.route) && globalAdmissions.length >= globalLimit) {
         globalBlocked = true;
         yield* Option.match(Arr.head(globalAdmissions), {
           onNone: () => Effect.void,
@@ -733,11 +737,18 @@ const makeCoordinator = Effect.fnUntraced(function* (invalidRequestLimit: number
 });
 
 /**
- * Scoped Discord REST rate-limit coordinator using the default invalid-request budget.
+ * Scoped Discord REST rate-limit coordinator using the default invalid-request and global budgets.
  * Its actor fiber owns all mutable bucket state with at most one request in flight per
  * known bucket while HTTP execution runs in callers' fibers.
  */
-export const make = makeCoordinator(DEFAULT_INVALID_REQUEST_LIMIT);
+export const make = makeCoordinator(DEFAULT_INVALID_REQUEST_LIMIT, DEFAULT_GLOBAL_RATE_LIMIT);
+
+export interface RateLimitCoordinatorOptions {
+  /** Maximum global requests per second (defaults to Discord's 50 req/s). */
+  readonly globalLimit?: number;
+  /** Maximum invalid (401/403/429) responses per 10-minute window (defaults to 9,500). */
+  readonly invalidRequestLimit?: number;
+}
 
 export class InvalidRequestLimitError extends Data.TaggedError("InvalidRequestLimitError")<{
   readonly limit: number;
@@ -747,10 +758,38 @@ export class InvalidRequestLimitError extends Data.TaggedError("InvalidRequestLi
   }
 }
 
+export class InvalidGlobalRateLimitError extends Data.TaggedError("InvalidGlobalRateLimitError")<{
+  readonly limit: number;
+}> {
+  override get message() {
+    return "Global rate limit must be a positive integer";
+  }
+}
+
 export const makeWithInvalidRequestLimit = (limit: number) =>
   Number.isSafeInteger(limit) && limit >= 1 && limit < 10_000
-    ? makeCoordinator(limit)
+    ? makeCoordinator(limit, DEFAULT_GLOBAL_RATE_LIMIT)
     : Effect.fail(new InvalidRequestLimitError({ limit }));
+
+export const makeWithOptions = (options: RateLimitCoordinatorOptions = {}) =>
+  Effect.gen(function* () {
+    const invalidRequestLimit = options.invalidRequestLimit ?? DEFAULT_INVALID_REQUEST_LIMIT;
+    const globalLimit = options.globalLimit ?? DEFAULT_GLOBAL_RATE_LIMIT;
+
+    if (
+      !Number.isSafeInteger(invalidRequestLimit) ||
+      invalidRequestLimit < 1 ||
+      invalidRequestLimit >= 10_000
+    ) {
+      return yield* new InvalidRequestLimitError({ limit: invalidRequestLimit });
+    }
+
+    if (!Number.isSafeInteger(globalLimit) || globalLimit < 1) {
+      return yield* new InvalidGlobalRateLimitError({ limit: globalLimit });
+    }
+
+    return yield* makeCoordinator(invalidRequestLimit, globalLimit);
+  });
 
 export type RateLimitCoordinator = Effect.Success<typeof make>;
 
@@ -764,4 +803,6 @@ export class DiscordRateLimitCoordinator extends Context.Service<
   static readonly layer = Layer.effect(DiscordRateLimitCoordinator, make);
   static layerWithInvalidRequestLimit = (limit: number) =>
     Layer.effect(DiscordRateLimitCoordinator, makeWithInvalidRequestLimit(limit));
+  static layerWithOptions = (options: RateLimitCoordinatorOptions = {}) =>
+    Layer.effect(DiscordRateLimitCoordinator, makeWithOptions(options));
 }

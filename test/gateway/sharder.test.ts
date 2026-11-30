@@ -21,7 +21,11 @@ import { TestClock } from "effect/testing";
 
 import { DiscordConfig, type DiscordGatewayOptions } from "@/config";
 import { DiscordGateway } from "@/gateway/client";
-import { GatewayDiscoveryError, GatewayFatalClose } from "@/gateway/error";
+import {
+  GatewayConfigurationError,
+  GatewayDiscoveryError,
+  GatewayFatalClose,
+} from "@/gateway/error";
 import { IdentifyLimiter } from "@/gateway/identify-limiter";
 import { MemoryShardStateStore } from "@/gateway/state-store";
 import { type GatewayEvent, GatewayOpcode as Op } from "@/model/gateway";
@@ -29,6 +33,7 @@ import { GuildId } from "@/model/guild";
 import type { MessageId } from "@/model/message";
 import { DISCORD_API_URL, DiscordRest } from "@/rest/client";
 import { DiscordApiError } from "@/rest/error";
+import { makeCompressor } from "./compression-fixtures";
 import { gatewayReady, gatewayUser, makeMockGateway } from "./fixtures";
 
 const token = Redacted.make("sharder-test-token");
@@ -440,6 +445,104 @@ test("outbound burst leaves room for heartbeat traffic and expires after sixty s
       yield* TestClock.adjust(1);
       yield* gateway.send(0, presence);
       expect(yield* Queue.take(socket.sent)).toEqual(presence);
+    }),
+  );
+});
+
+test("startup presence, largeThreshold, and onDecodeError forward from DiscordConfig", async () => {
+  await run(
+    Effect.gen(function* () {
+      const decodeErrors = yield* Ref.make<Array<string>>([]);
+
+      const startupPresence = {
+        since: null,
+        activities: [{ name: "Effecord", type: 0 }],
+        status: "dnd",
+        afk: false,
+      } as const;
+
+      const { connections } = yield* launch({
+        shardCount: 1,
+        presence: startupPresence,
+        largeThreshold: 120,
+        onDecodeError: (error) => Ref.update(decodeErrors, (list) => [...list, error._tag]),
+      });
+
+      const socket = yield* Queue.take(connections);
+      yield* socket.receive(hello);
+      const identify = yield* Queue.take(socket.sent);
+
+      expect(identify).toMatchObject({
+        op: Op.Identify,
+        d: {
+          large_threshold: 120,
+          presence: startupPresence,
+        },
+      });
+
+      yield* socket.receive({ op: Op.Dispatch, t: "READY", s: 1, d: { broken: true } });
+      yield* TestClock.adjust(0);
+      expect(yield* Ref.get(decodeErrors)).toEqual(["GatewayDecodeError"]);
+    }),
+  );
+});
+
+test("invalid largeThreshold fails fast with GatewayConfigurationError", async () => {
+  await run(
+    Effect.gen(function* () {
+      const tooLow = yield* launch({ shardCount: 1, largeThreshold: 49 }).pipe(Effect.flip);
+      expect(tooLow).toBeInstanceOf(GatewayConfigurationError);
+
+      const tooHigh = yield* launch({ shardCount: 1, largeThreshold: 251 }).pipe(Effect.flip);
+      expect(tooHigh).toBeInstanceOf(GatewayConfigurationError);
+    }),
+  );
+});
+
+const gatewayQuery = "?v=10&encoding=json";
+
+test.each([
+  ["default config", {}, "zlib-stream"],
+  ["explicit zlib-stream", { compression: "zlib-stream" }, "zlib-stream"],
+  ["explicit zstd-stream", { compression: "zstd-stream" }, "zstd-stream"],
+] as const)(
+  "%s negotiates compression and decodes compressed Hello, Ready, and Dispatch frames",
+  async (_label, options, kind) => {
+    await run(
+      Effect.gen(function* () {
+        const { connections, gateway } = yield* launch({ shardCount: 1, ...options });
+        const socket = yield* Queue.take(connections);
+        expect(socket.url).toBe(`${defaultDiscovery.url}${gatewayQuery}&compress=${kind}`);
+
+        const compressor = yield* makeCompressor(kind);
+        yield* socket.receiveFrame(yield* compressor.encode(JSON.stringify(hello)));
+        expect(yield* Queue.take(socket.sent)).toMatchObject(identify(0, 1));
+
+        const incoming = yield* gateway
+          .fromEvent("MessageCreate")
+          .pipe(Stream.runHead, Effect.forkChild);
+
+        yield* TestClock.adjust(0);
+        yield* socket.receiveFrame(yield* compressor.encode(JSON.stringify(ready(1))));
+        yield* socket.receiveFrame(yield* compressor.encode(JSON.stringify(message)));
+
+        const published = Option.getOrThrow(yield* Fiber.join(incoming));
+        expect(published.data.content).toBe("ping");
+        yield* gateway.send(0, presence);
+        expect(yield* Queue.take(socket.sent)).toEqual(presence);
+      }),
+    );
+  },
+);
+
+test("explicit none compression omits compress= from the shard URL", async () => {
+  await run(
+    Effect.gen(function* () {
+      const { connections } = yield* launch({ shardCount: 1, compression: "none" });
+      const socket = yield* Queue.take(connections);
+      expect(socket.url).toBe(defaultDiscovery.url + gatewayQuery);
+      yield* socket.receive(hello);
+      expect(yield* Queue.take(socket.sent)).toMatchObject(identify(0, 1));
     }),
   );
 });

@@ -1,5 +1,6 @@
 import { Context, Effect, Layer } from "effect";
 
+import { makeChunkGuild } from "./chunk";
 import { GatewayEventBus, GatewaySharder, type GatewayDispatch } from "./sharder";
 import { MemoryShardStateStore } from "./state-store";
 import { GatewayTransport } from "./transport";
@@ -10,8 +11,14 @@ const makeGateway = Effect.gen(function* () {
   const bus = yield* GatewayEventBus;
   const sharder = yield* GatewaySharder;
 
+  const chunkGuild = yield* makeChunkGuild({
+    send: sharder.sendForGuild,
+    subscribe: bus.subscribe,
+  });
+
   return {
     ...sharder,
+    chunkGuild,
     dispatches: bus.dispatches,
     events: bus.events,
     fromEvent: bus.fromEvent,
