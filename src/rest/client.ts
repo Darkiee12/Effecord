@@ -10,7 +10,7 @@ import { RestExecutor } from "./executor";
 
 export { DISCORD_API_URL } from "./executor";
 
-export type { MessageUpload } from "./multipart";
+export type { MessageUpload, UploadFile } from "./multipart";
 
 /**
  * Constructs the Discord REST implementation.
@@ -21,7 +21,14 @@ const makeClient = (
   http: HttpClient.HttpClient,
   token: Redacted.Redacted<string>,
   coordinator: RateLimitCoordinator,
-) => bindEndpoints(RestExecutor.make(http, token, coordinator), Endpoints);
+) => {
+  const executor = RestExecutor.make(http, token, coordinator);
+
+  return {
+    ...bindEndpoints(executor, Endpoints),
+    executor,
+  };
+};
 
 /**
  * Centralized Discord REST service.

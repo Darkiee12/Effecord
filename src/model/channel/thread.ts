@@ -3,12 +3,15 @@ import { UserId } from "@/model/user";
 import { GuildMember } from "@/model/guild/member";
 import { ChannelId } from "./id";
 
+export const AutoArchiveDuration = Schema.Literals([60, 1440, 4320, 10080]);
+
+export type AutoArchiveDuration = typeof AutoArchiveDuration.Type;
+
 export const ThreadMetadata = Schema.Struct({
   archived: Schema.Boolean,
   autoArchiveDuration: Schema.Int,
   archiveTimestamp: Schema.DateTimeUtcFromString,
   locked: Schema.Boolean,
-  /* Only available in Private threads */
   invitable: Schema.optionalKey(Schema.Boolean),
   createTimestamp: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
 }).pipe(

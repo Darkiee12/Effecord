@@ -22,8 +22,6 @@ const makeGuard = <const Tags extends ReadonlyArray<ChannelTag>>(tags: Tags) => 
   return (channel: GatewayChannel): channel is SelectChannel<Tags> => accepted.has(channel._tag);
 };
 
-// Channel identity
-
 export const isKnownChannel = (channel: GatewayChannel): channel is KnownChannel =>
   !Predicate.isTagged(channel, "Unknown") && !Predicate.isTagged(channel, "Obfuscated");
 
@@ -31,8 +29,6 @@ export const isPrivateChannel = makeGuard(PrivateChannelTags);
 
 export const isGuildChannel = (channel: GatewayChannel): channel is GuildChannel =>
   isKnownChannel(channel) && !isPrivateChannel(channel);
-
-// Message capability
 
 export const MessageChannelTags = [
   "GuildText",
@@ -52,7 +48,19 @@ export const isMessageChannel = makeGuard(MessageChannelTags);
 
 export const isSendable = isMessageChannel;
 
-// Thread capability
+export const GuildMessageChannelTags = [
+  "GuildText",
+  "GuildVoice",
+  "GuildAnnouncement",
+  "AnnouncementThread",
+  "PublicThread",
+  "PrivateThread",
+  "GuildStage",
+] as const satisfies ReadonlyArray<ChannelTag>;
+
+export type GuildMessageChannel = SelectChannel<typeof GuildMessageChannelTags>;
+
+export const isGuildMessageChannel = makeGuard(GuildMessageChannelTags);
 
 export const ThreadChannelTags = [
   "AnnouncementThread",
@@ -64,8 +72,6 @@ export type ThreadChannel = SelectChannel<typeof ThreadChannelTags>;
 
 export const isThreadChannel = makeGuard(ThreadChannelTags);
 
-// Creating a thread from an existing message
-
 export const ThreadParentChannelTags = [
   "GuildText",
   "GuildAnnouncement",
@@ -75,8 +81,6 @@ export type ThreadParentChannel = SelectChannel<typeof ThreadParentChannelTags>;
 
 export const isThreadParentChannel = makeGuard(ThreadParentChannelTags);
 
-// Creating a standalone thread
-
 export const StandaloneThreadParentChannelTags = [
   "GuildText",
 ] as const satisfies ReadonlyArray<ChannelTag>;
@@ -84,8 +88,6 @@ export const StandaloneThreadParentChannelTags = [
 export type StandaloneThreadParentChannel = SelectChannel<typeof StandaloneThreadParentChannelTags>;
 
 export const isStandaloneThreadParentChannel = makeGuard(StandaloneThreadParentChannelTags);
-
-// Creating forum/media posts
 
 export const ForumParentChannelTags = [
   "GuildForum",
@@ -96,8 +98,6 @@ export type ForumParentChannel = SelectChannel<typeof ForumParentChannelTags>;
 
 export const isForumParentChannel = makeGuard(ForumParentChannelTags);
 
-// Connecting to voice
-
 export const VoiceConnectableChannelTags = [
   "GuildVoice",
   "GuildStage",
@@ -106,3 +106,69 @@ export const VoiceConnectableChannelTags = [
 export type VoiceConnectableChannel = SelectChannel<typeof VoiceConnectableChannelTags>;
 
 export const isVoiceConnectableChannel = makeGuard(VoiceConnectableChannelTags);
+
+export const EditableGuildChannelTags = [
+  "GuildText",
+  "GuildVoice",
+  "GuildCategory",
+  "GuildAnnouncement",
+  "GuildStage",
+  "GuildDirectory",
+  "GuildForum",
+  "GuildMedia",
+] as const satisfies ReadonlyArray<ChannelTag>;
+
+export type EditableGuildChannel = SelectChannel<typeof EditableGuildChannelTags>;
+
+export const isEditableGuildChannel = makeGuard(EditableGuildChannelTags);
+
+export const EditableChannelTags = [
+  ...EditableGuildChannelTags,
+  ...ThreadChannelTags,
+  "GroupDM",
+] as const satisfies ReadonlyArray<ChannelTag>;
+
+export type EditableChannel = SelectChannel<typeof EditableChannelTags>;
+
+export const isEditableChannel = makeGuard(EditableChannelTags);
+
+export const PermissionableChannelTags = [
+  "GuildText",
+  "GuildVoice",
+  "GuildCategory",
+  "GuildAnnouncement",
+  "GuildStage",
+  "GuildDirectory",
+  "GuildForum",
+  "GuildMedia",
+] as const satisfies ReadonlyArray<ChannelTag>;
+
+export type PermissionableChannel = SelectChannel<typeof PermissionableChannelTags>;
+
+export const isPermissionableChannel = makeGuard(PermissionableChannelTags);
+
+export const InvitableChannelTags = [
+  "GuildText",
+  "GuildVoice",
+  "GuildAnnouncement",
+  "GuildStage",
+  "GuildForum",
+  "GuildMedia",
+] as const satisfies ReadonlyArray<ChannelTag>;
+
+export type InvitableChannel = SelectChannel<typeof InvitableChannelTags>;
+
+export const isInvitableChannel = makeGuard(InvitableChannelTags);
+
+export const WebhookableChannelTags = [
+  "GuildText",
+  "GuildAnnouncement",
+  "GuildVoice",
+  "GuildStage",
+  "GuildForum",
+  "GuildMedia",
+] as const satisfies ReadonlyArray<ChannelTag>;
+
+export type WebhookableChannel = SelectChannel<typeof WebhookableChannelTags>;
+
+export const isWebhookableChannel = makeGuard(WebhookableChannelTags);

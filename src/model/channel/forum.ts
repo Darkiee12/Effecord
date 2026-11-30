@@ -26,6 +26,21 @@ const noEmoji = {
   emojiName: Schema.Null,
 };
 
+const customEmojiInput = {
+  emojiId: EmojiId,
+  emojiName: Schema.optionalKey(Schema.Null),
+};
+
+const unicodeEmojiInput = {
+  emojiId: Schema.optionalKey(Schema.Null),
+  emojiName: Schema.String,
+};
+
+const noEmojiInput = {
+  emojiId: Schema.optionalKey(Schema.Null),
+  emojiName: Schema.optionalKey(Schema.Null),
+};
+
 export const DefaultReactionEmoji = Schema.Union([
   Schema.Struct(customEmoji).pipe(Schema.encodeKeys(emojiKeys)),
   Schema.Struct(unicodeEmoji).pipe(Schema.encodeKeys(emojiKeys)),
@@ -46,6 +61,20 @@ export const ForumTag = Schema.Union([
 ]);
 
 export type ForumTag = typeof ForumTag.Type;
+
+const tagInputFields = {
+  id: Schema.optionalKey(ForumTagId),
+  name: Schema.String.check(Schema.isBetweenLength(1, 20)),
+  moderated: Schema.optionalKey(Schema.Boolean),
+};
+
+export const ForumTagInput = Schema.Union([
+  Schema.Struct({ ...tagInputFields, ...customEmojiInput }).pipe(Schema.encodeKeys(emojiKeys)),
+  Schema.Struct({ ...tagInputFields, ...unicodeEmojiInput }).pipe(Schema.encodeKeys(emojiKeys)),
+  Schema.Struct({ ...tagInputFields, ...noEmojiInput }).pipe(Schema.encodeKeys(emojiKeys)),
+]);
+
+export type ForumTagInput = typeof ForumTagInput.Type;
 
 export const ForumSortOrder = Schema.Enum({
   LatestActivity: 0,

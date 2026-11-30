@@ -8,10 +8,10 @@ import {
   GuildId,
   GuildPatch,
 } from "@/model/guild";
+import { Interaction } from "@/model/interaction";
 import { GatewayMessage, GatewayMessagePatch, MessageId } from "@/model/message";
 import { Presence } from "@/model/presence";
 import { Role, RoleId } from "@/model/role";
-import * as Snowflake from "@/model/snowflake";
 import { User } from "@/model/user";
 import { VoiceState } from "@/model/voice";
 import { GatewayShard } from "./commands";
@@ -68,11 +68,6 @@ const ThreadDelete = Schema.Struct({
   type: Schema.Literals([10, 11, 12]),
 }).pipe(Schema.encodeKeys({ guildId: "guild_id", parentId: "parent_id" }));
 
-const InteractionCreate = Schema.StructWithRest(
-  Schema.Struct({ id: Snowflake.fromString, type: Schema.Int }),
-  [Schema.Record(Schema.String, Schema.Unknown)],
-);
-
 const dispatch =
   <const Tag extends string, S extends Schema.Decoder<unknown>>(tag: Tag, schema: S) =>
   (input: Schema.Json) =>
@@ -103,7 +98,7 @@ const events = {
   VOICE_STATE_UPDATE: dispatch("VoiceStateUpdate", VoiceState),
   PRESENCE_UPDATE: dispatch("PresenceUpdate", Presence),
   USER_UPDATE: dispatch("UserUpdate", User),
-  INTERACTION_CREATE: dispatch("InteractionCreate", InteractionCreate),
+  INTERACTION_CREATE: dispatch("InteractionCreate", Interaction),
 };
 
 type EventName = keyof typeof events;

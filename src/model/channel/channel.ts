@@ -4,11 +4,11 @@ import { ObfuscatedChannelFlags, VisibleChannelFlags } from "./flags";
 import { User, UserId } from "@/model/user";
 import { GuildId } from "@/model/guild/id";
 
-import { PermissionOverwrite } from "@/model/permission";
+import { PermissionFlags, PermissionOverwrite } from "@/model/permission";
 import { ChannelId } from "./id";
 import { MessageId } from "./message";
 import { ThreadMetadata } from "./thread";
-import { DefaultReactionEmoji, ForumLayout, ForumSortOrder, ForumTag } from "./forum";
+import { DefaultReactionEmoji, ForumLayout, ForumSortOrder, ForumTag, ForumTagId } from "./forum";
 import { VideoQualityMode } from "./video";
 
 export { ChannelId };
@@ -18,6 +18,7 @@ const wireKeys = {
   parentId: "parent_id",
   permissionOverwrites: "permission_overwrites",
   lastMessageId: "last_message_id",
+  lastPinTimestamp: "last_pin_timestamp",
   rateLimitPerUser: "rate_limit_per_user",
   userLimit: "user_limit",
   rtcRegion: "rtc_region",
@@ -39,6 +40,8 @@ const wireKeys = {
 const base = {
   id: ChannelId,
   flags: Schema.optionalKey(VisibleChannelFlags),
+  permissions: Schema.optionalKey(PermissionFlags),
+  appPermissions: Schema.optionalKey(PermissionFlags),
 };
 
 const guild = {
@@ -56,6 +59,7 @@ const permissioned = {
 
 const textual = {
   lastMessageId: Schema.optionalKey(Schema.NullOr(MessageId)),
+  lastPinTimestamp: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
   rateLimitPerUser: Schema.optionalKey(Schema.Int),
 };
 
@@ -73,16 +77,16 @@ const thread = {
   messageCount: Schema.optionalKey(Schema.Int),
   memberCount: Schema.optionalKey(Schema.Int),
   threadMetadata: Schema.optionalKey(Schema.NullOr(ThreadMetadata)),
+  appliedTags: Schema.optionalKey(Schema.Array(ForumTagId)),
 };
 
 const forum = {
   ...permissioned,
-  // On forum/media channels this is a thread id, NOT a message id.
   lastMessageId: Schema.optionalKey(Schema.NullOr(ChannelId)),
   rateLimitPerUser: Schema.optionalKey(Schema.Int),
   availableTags: Schema.optionalKey(Schema.Array(ForumTag).check(Schema.isMaxLength(20))),
   defaultReactionEmoji: Schema.optionalKey(Schema.NullOr(DefaultReactionEmoji)),
-  defaultAutoArchiveDuration: Schema.optionalKey(Schema.Int),
+  defaultAutoArchiveDuration: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   defaultThreadRateLimitPerUser: Schema.optionalKey(Schema.Int),
   defaultSortOrder: Schema.optionalKey(Schema.NullOr(ForumSortOrder)),
   defaultForumLayout: Schema.optionalKey(ForumLayout),
@@ -94,7 +98,11 @@ export const GuildTextChannel = Schema.Struct({
   ...known("GuildText"),
   topic: Schema.optionalKey(Schema.NullOr(Schema.String)),
   nsfw: Schema.optionalKey(Schema.Boolean),
+  defaultAutoArchiveDuration: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+  defaultThreadRateLimitPerUser: Schema.optionalKey(Schema.Int),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
+
+export type GuildTextChannel = typeof GuildTextChannel.Type;
 
 export const DMChannel = Schema.Struct({
   ...base,
@@ -103,21 +111,29 @@ export const DMChannel = Schema.Struct({
   recipients: Schema.optionalKey(Schema.Array(User)),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
 
+export type DMChannel = typeof DMChannel.Type;
+
 export const GuildVoiceChannel = Schema.Struct({
   ...permissioned,
   ...textual,
   ...voice,
   ...known("GuildVoice"),
+  nsfw: Schema.optionalKey(Schema.Boolean),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
+
+export type GuildVoiceChannel = typeof GuildVoiceChannel.Type;
 
 export const GroupDMChannel = Schema.Struct({
   ...base,
   ...textual,
   ...known("GroupDM"),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  icon: Schema.optionalKey(Schema.NullOr(Schema.String)),
   recipients: Schema.optionalKey(Schema.Array(User)),
   ownerId: Schema.optionalKey(UserId),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
+
+export type GroupDMChannel = typeof GroupDMChannel.Type;
 
 export const GuildCategoryChannel = Schema.Struct({
   ...permissioned,
@@ -125,27 +141,40 @@ export const GuildCategoryChannel = Schema.Struct({
   nsfw: Schema.optionalKey(Schema.Boolean),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
 
+export type GuildCategoryChannel = typeof GuildCategoryChannel.Type;
+
 export const GuildAnnouncementChannel = Schema.Struct({
   ...permissioned,
   ...textual,
   ...known("GuildAnnouncement"),
   topic: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  nsfw: Schema.optionalKey(Schema.Boolean),
+  defaultAutoArchiveDuration: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+  defaultThreadRateLimitPerUser: Schema.optionalKey(Schema.Int),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
+
+export type GuildAnnouncementChannel = typeof GuildAnnouncementChannel.Type;
 
 export const AnnouncementThreadChannel = Schema.Struct({
   ...thread,
   ...known("AnnouncementThread"),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
 
+export type AnnouncementThreadChannel = typeof AnnouncementThreadChannel.Type;
+
 export const PublicThreadChannel = Schema.Struct({
   ...thread,
   ...known("PublicThread"),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
 
+export type PublicThreadChannel = typeof PublicThreadChannel.Type;
+
 export const PrivateThreadChannel = Schema.Struct({
   ...thread,
   ...known("PrivateThread"),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
+
+export type PrivateThreadChannel = typeof PrivateThreadChannel.Type;
 
 export const GuildStageChannel = Schema.Struct({
   ...permissioned,
@@ -153,12 +182,17 @@ export const GuildStageChannel = Schema.Struct({
   ...voice,
   ...known("GuildStage"),
   topic: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  nsfw: Schema.optionalKey(Schema.Boolean),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
+
+export type GuildStageChannel = typeof GuildStageChannel.Type;
 
 export const GuildDirectoryChannel = Schema.Struct({
   ...permissioned,
   ...known("GuildDirectory"),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
+
+export type GuildDirectoryChannel = typeof GuildDirectoryChannel.Type;
 
 export const GuildForumChannel = Schema.Struct({
   ...forum,
@@ -167,6 +201,8 @@ export const GuildForumChannel = Schema.Struct({
   nsfw: Schema.optionalKey(Schema.Boolean),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
 
+export type GuildForumChannel = typeof GuildForumChannel.Type;
+
 export const GuildMediaChannel = Schema.Struct({
   ...forum,
   ...known("GuildMedia"),
@@ -174,7 +210,8 @@ export const GuildMediaChannel = Schema.Struct({
   nsfw: Schema.optionalKey(Schema.Boolean),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
 
-// Every enum member requires a schema with its exact tag/type pair.
+export type GuildMediaChannel = typeof GuildMediaChannel.Type;
+
 const knownChannelSchemas = {
   GuildText: GuildTextChannel,
   DM: DMChannel,
@@ -212,6 +249,8 @@ export const UnknownChannel = Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Unknown)],
 ).pipe(Schema.brand("DecodedChannel"));
 
+export type UnknownChannel = typeof UnknownChannel.Type;
+
 export const ObfuscatedGuildChannel = Schema.Struct({
   _tag: Schema.tagDefaultOmit("Obfuscated"),
   id: ChannelId,
@@ -221,6 +260,8 @@ export const ObfuscatedGuildChannel = Schema.Struct({
   position: Schema.optionalKey(Schema.Int),
   parentId: Schema.optionalKey(Schema.NullOr(ChannelId)),
 }).pipe(Schema.encodeKeys(wireKeys), Schema.brand("DecodedChannel"));
+
+export type ObfuscatedGuildChannel = typeof ObfuscatedGuildChannel.Type;
 
 export const Channel = Schema.Union([KnownChannel, UnknownChannel]);
 

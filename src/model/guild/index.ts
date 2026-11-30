@@ -11,3 +11,17 @@ export * from "./features";
 export * from "./welcome";
 
 export * from "./incidents";
+
+export * from "./preview";
+
+export * from "./ban";
+
+export * from "./widget";
+
+export * from "./integration";
+
+export * from "./onboarding";
+
+export * from "./soundboard";
+
+export * from "./template";

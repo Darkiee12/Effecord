@@ -2,6 +2,8 @@ export { Channel, ChannelId, GatewayChannel } from "@/model/channel";
 
 export { Guild, GuildId, GatewayGuild, GuildMember } from "@/model/guild";
 
+export { ApplicationCommand, CommandId, Interaction, InteractionId } from "@/model/interaction";
+
 export { Message, MessageId } from "@/model/message";
 
 export { Role, RoleId } from "@/model/role";
@@ -23,6 +25,8 @@ export * as EntitlementModels from "@/model/entitlement";
 export * as GatewayModels from "@/model/gateway";
 
 export * as GuildModels from "@/model/guild";
+
+export * as InteractionModels from "@/model/interaction";
 
 export * as InviteModels from "@/model/invite";
 

@@ -1,57 +1,19 @@
 import { Array as Arr, Data, Option, Schema, SchemaTransformation } from "effect";
 
-import { GatewayUrl } from "@/model/gateway/url";
 import {
   AllowedMentions,
   Embed,
+  Message,
   MessageComponent,
   MessageFlags,
   MessageId,
   MessageReference,
 } from "@/model/message";
 import { StickerId } from "@/model/sticker";
+import { User, UserId } from "@/model/user";
+import { Pagination, PartialAttachment, UploadAttachment } from "./common";
 
-const SessionStartLimit = Schema.Struct({
-  total: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  remaining: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  resetAfter: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  maxConcurrency: Schema.Int.check(Schema.isGreaterThan(0)),
-})
-  .pipe(Schema.encodeKeys({ resetAfter: "reset_after", maxConcurrency: "max_concurrency" }))
-  .check(
-    Schema.makeFilter(
-      ({ total, remaining }) =>
-        remaining <= total || "Expected remaining session starts to be at most the total",
-    ),
-  );
-
-// https://docs.discord.com/developers/events/gateway#get-gateway-bot
-export const GatewayBotInfo = Schema.Struct({
-  url: GatewayUrl,
-  shards: Schema.Int.check(Schema.isGreaterThan(0)),
-  sessionStartLimit: SessionStartLimit,
-}).pipe(Schema.encodeKeys({ sessionStartLimit: "session_start_limit" }));
-
-export type GatewayBotInfo = typeof GatewayBotInfo.Type;
-
-export const ReactionEmoji = Schema.String.check(
-  Schema.isMinLength(1),
-  Schema.makeFilter((emoji) => emoji.isWellFormed() || "Expected valid Unicode"),
-);
-
-// https://docs.discord.com/developers/resources/guild#get-guild-query-string-params
-export const GetGuildQuery = Schema.Struct({
-  withCounts: Schema.optionalKey(Schema.Boolean),
-}).pipe(
-  Schema.encodeKeys({
-    withCounts: "with_counts",
-  }),
-);
-
-export type GetGuildQuery = typeof GetGuildQuery.Type;
-
-// https://docs.discord.com/developers/resources/message#get-channel-messages-query-string-params
-const MessageQueryLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
+const MessageQueryLimit = Pagination.limit(100);
 
 export type MessagePagination = Data.TaggedEnum<{
   Around: { readonly id: MessageId };
@@ -96,6 +58,9 @@ const encodePagination = MessagePagination.$match({
   After: ({ id }) => ({ after: id }),
 });
 
+/**
+ * Query parameters for `GET /channels/{channel.id}/messages`.
+ */
 export const ListChannelMessagesQuery = ListChannelMessagesQueryWire.pipe(
   Schema.decodeTo(
     ListChannelMessagesQueryDomain,
@@ -137,7 +102,6 @@ export const ListChannelMessagesQuery = ListChannelMessagesQueryWire.pipe(
 
 export type ListChannelMessagesQuery = typeof ListChannelMessagesQuery.Type;
 
-// https://docs.discord.com/developers/resources/message#create-message-jsonform-params
 const MessageContent = Schema.String.check(Schema.isMaxLength(2_000));
 const MessageNonce = Schema.Union([Schema.String.check(Schema.isMaxLength(25)), Schema.Int]);
 
@@ -161,6 +125,9 @@ const createMessageBodyKeys = {
   enforceNonce: "enforce_nonce",
 } as const;
 
+/**
+ * JSON request body for `POST /channels/{channel.id}/messages`.
+ */
 export const CreateMessageBody = Schema.Struct(createMessageBodyFields)
   .pipe(Schema.encodeKeys(createMessageBodyKeys))
   .check(
@@ -177,13 +144,118 @@ export const CreateMessageBody = Schema.Struct(createMessageBodyFields)
 
 export type CreateMessageBody = typeof CreateMessageBody.Type;
 
-const UploadAttachment = Schema.Struct({
-  id: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  filename: Schema.String.check(Schema.isMinLength(1)),
-  description: Schema.optionalKey(Schema.String.check(Schema.isMaxCodePoints(1_024))),
-});
-
 export const CreateMessageMultipartBody = Schema.Struct({
   ...createMessageBodyFields,
   attachments: Schema.Array(UploadAttachment).check(Schema.isBetweenLength(1, 10)),
 }).pipe(Schema.encodeKeys(createMessageBodyKeys));
+
+const editMessageCommonFields = {
+  content: Schema.optionalKey(Schema.NullOr(MessageContent)),
+  embeds: Schema.optionalKey(Schema.NullOr(Schema.Array(Embed).check(Schema.isMaxLength(10)))),
+  flags: Schema.optionalKey(Schema.NullOr(MessageFlags)),
+  allowedMentions: Schema.optionalKey(Schema.NullOr(AllowedMentions)),
+  components: Schema.optionalKey(Schema.NullOr(Schema.Array(MessageComponent))),
+};
+
+const editMessageKeys = {
+  allowedMentions: "allowed_mentions",
+} as const;
+
+/**
+ * JSON request body for `PATCH /channels/{channel.id}/messages/{message.id}`.
+ * Pass an empty `attachments` array to clear all existing attachments, or supply
+ * `PartialAttachment` entries to retain specific attachments when uploading new files.
+ */
+export const EditMessageBody = Schema.Struct({
+  ...editMessageCommonFields,
+  attachments: Schema.optionalKey(Schema.Array(PartialAttachment)),
+}).pipe(Schema.encodeKeys(editMessageKeys));
+
+export type EditMessageBody = typeof EditMessageBody.Type;
+
+export const EditMessageMultipartBody = Schema.Struct({
+  ...editMessageCommonFields,
+  attachments: Schema.Array(Schema.Union([PartialAttachment, UploadAttachment])).check(
+    Schema.isBetweenLength(1, 10),
+  ),
+}).pipe(Schema.encodeKeys(editMessageKeys));
+
+/**
+ * JSON request body for `POST /channels/{channel.id}/messages/bulk-delete`.
+ */
+export const BulkDeleteMessagesBody = Schema.Struct({
+  messages: Schema.Array(MessageId).check(Schema.isBetweenLength(2, 100)),
+});
+
+export type BulkDeleteMessagesBody = typeof BulkDeleteMessagesBody.Type;
+
+/**
+ * Query parameters for `GET /channels/{channel.id}/messages/pins`.
+ */
+export const ListChannelPinsQuery = Schema.Struct({
+  before: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  limit: Schema.optionalKey(Pagination.limit(50)),
+});
+
+export type ListChannelPinsQuery = typeof ListChannelPinsQuery.Type;
+
+/**
+ * Single pinned message entry returned by `GET /channels/{channel.id}/messages/pins`.
+ */
+export const MessagePin = Schema.Struct({
+  pinnedAt: Schema.DateTimeUtcFromString,
+  message: Message,
+}).pipe(Schema.encodeKeys({ pinnedAt: "pinned_at" }));
+
+export type MessagePin = typeof MessagePin.Type;
+
+/**
+ * Paginated response payload for `GET /channels/{channel.id}/messages/pins`.
+ */
+export const ChannelPinsResponse = Schema.Struct({
+  items: Schema.Array(MessagePin),
+  hasMore: Schema.Boolean,
+}).pipe(Schema.encodeKeys({ hasMore: "has_more" }));
+
+export type ChannelPinsResponse = typeof ChannelPinsResponse.Type;
+
+export const ReactionType = Schema.Enum({
+  Normal: 0,
+  Burst: 1,
+});
+
+export type ReactionType = typeof ReactionType.Type;
+
+/**
+ * Query parameters for `GET /channels/{channel.id}/messages/{message.id}/reactions/{emoji}`.
+ */
+export const ListReactionsQuery = Schema.Struct({
+  type: Schema.optionalKey(ReactionType),
+  after: Schema.optionalKey(UserId),
+  limit: Schema.optionalKey(Pagination.limit(100)),
+});
+
+export type ListReactionsQuery = typeof ListReactionsQuery.Type;
+
+export const PollAnswerId = Schema.Int.check(Schema.isGreaterThan(0));
+
+export type PollAnswerId = typeof PollAnswerId.Type;
+
+/**
+ * Query parameters for `GET /channels/{channel.id}/polls/{message.id}/answers/{answer.id}`.
+ */
+export const GetPollVotersQuery = Schema.Struct({
+  after: Schema.optionalKey(UserId),
+  limit: Schema.optionalKey(Pagination.limit(100)),
+});
+
+export type GetPollVotersQuery = typeof GetPollVotersQuery.Type;
+
+/**
+ * Response payload for `GET /channels/{channel.id}/polls/{message.id}/answers/{answer.id}`.
+ */
+export const PollVotersResponse = Schema.Struct({
+  users: Schema.Array(User),
+});
+
+export type PollVotersResponse = typeof PollVotersResponse.Type;

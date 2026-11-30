@@ -16,6 +16,7 @@ import {
   UnknownEvent,
 } from "@/model/gateway";
 import { GuildId } from "@/model/guild";
+import { type ApplicationCommandInteraction, InteractionId } from "@/model/interaction";
 import { MessageId } from "@/model/message";
 import { UserId } from "@/model/user";
 
@@ -94,6 +95,30 @@ const ready = {
   resume_gateway_url: "wss://gateway.discord.gg",
   shard: [1, 2],
   application: { id: "6", flags: 0 },
+};
+
+const commandInteraction = {
+  id: "9",
+  application_id: "6",
+  type: 2,
+  token: "interaction-test",
+  version: 1,
+  guild_id: "3",
+  channel_id: "2",
+  channel,
+  member,
+  app_permissions: "2048",
+  locale: "en-US",
+  guild_locale: "en-US",
+  entitlements: [],
+  authorizing_integration_owners: { "0": "3" },
+  context: 0,
+  data: {
+    id: "10",
+    name: "ping",
+    type: 1,
+    options: [{ type: 3, name: "message", value: "pong" }],
+  },
 };
 
 const availableGuild = {
@@ -335,7 +360,7 @@ test("decodes known Gateway entity dispatches", async () => {
     ["MESSAGE_DELETE_BULK", { ids: ["5", "8"], channel_id: "2" }, "MessageDeleteBulk"],
     ["VOICE_STATE_UPDATE", voiceState, "VoiceStateUpdate"],
     ["PRESENCE_UPDATE", presence, "PresenceUpdate"],
-    ["INTERACTION_CREATE", { id: "9", type: 2 }, "InteractionCreate"],
+    ["INTERACTION_CREATE", commandInteraction, "InteractionCreate"],
   ];
 
   for (const [name, wire, expected] of eventFixtures) {
@@ -403,14 +428,27 @@ test("maps known fields into domain values and distinguishes absent and null pat
   expect(Object.hasOwn(memberPatch.data, "deaf")).toBe(false);
 });
 
-test("validates the interaction envelope and keeps fields for responding", async () => {
-  const data = { id: "9", type: 2, token: "interaction-test", data: { name: "ping" } };
-  const event = await Effect.runPromise(decodeGatewayEvent("INTERACTION_CREATE", data));
+test("decodes INTERACTION_CREATE into the typed Interaction union", async () => {
+  const event = await Effect.runPromise(
+    decodeGatewayEvent("INTERACTION_CREATE", commandInteraction),
+  );
+
   expect(Predicate.isTagged(event, "InteractionCreate")).toBe(true);
 
-  if (Predicate.isTagged(event, "InteractionCreate")) {
-    expect(event.data).toMatchObject({ ...data, id: 9n });
+  if (!Predicate.isTagged(event, "InteractionCreate")) {
+    throw new Error("Expected InteractionCreate");
   }
+
+  expectTypeOf(event.data.id).toEqualTypeOf<InteractionId>();
+
+  if (event.data.type !== 2) {
+    throw new Error("Expected ApplicationCommandInteraction");
+  }
+
+  expectTypeOf(event.data).toEqualTypeOf<ApplicationCommandInteraction>();
+  expect(event.data.id).toBe(Schema.decodeSync(InteractionId)("9"));
+  expect(event.data.token).toBe("interaction-test");
+  expect(event.data.data.name).toBe("ping");
 });
 
 test("preserves unknown dispatch data and treats malformed known dispatches as decode errors", async () => {
@@ -427,6 +465,7 @@ test("preserves unknown dispatch data and treats malformed known dispatches as d
     ["MESSAGE_UPDATE", { id: "5", channel_id: "2", content: 42 }],
     ["GUILD_MEMBER_UPDATE", { guild_id: "3", user }],
     ["CHANNEL_CREATE", { ...channel, topic: 42 }],
+    ["INTERACTION_CREATE", { id: "9", type: 2 }],
   ] as const) {
     const error = await Effect.runPromise(Effect.flip(decodeGatewayEvent(eventName, malformed)));
     expect(error).toBeInstanceOf(GatewayDecodeError);

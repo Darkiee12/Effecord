@@ -1,19 +1,26 @@
 import { expect, test } from "bun:test";
 import { Effect, Option, Predicate, Redacted, Schema } from "effect";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { ChannelId } from "@/model/channel";
-import { MessageId } from "@/model/message";
+import { AttachmentId, MessageId } from "@/model/message";
 import {
+  CreateMessageBody,
+  DataUri,
   Endpoint,
+  GatewayInfo,
+  Multipart,
+  Pagination,
+  PartialAttachment,
   RestExecutor,
+  UploadAttachment,
   bindEndpoint,
   bindEndpoints,
   bindNamespace,
   DISCORD_API_URL,
   DiscordRateLimitCoordinator,
 } from "@/rest";
-import { ReactionEmoji } from "@/rest/payloads";
+import { CreateMessageMultipartBody, ReactionEmoji } from "@/rest/payloads";
 import { RateLimit, Route } from "@/rest/types";
 
 const TestRoutes = {
@@ -404,4 +411,333 @@ test("Endpoint pipeable combinators preserve input mode transitions and bindName
       ]);
     }),
   );
+});
+
+const OptionalPruneBody = Schema.Struct({
+  days: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 })),
+});
+
+const StickerFormBody = Schema.Struct({
+  name: Schema.String.check(Schema.isBetweenLength(2, 30)),
+  description: Schema.String.check(Schema.isMaxLength(100)),
+  tags: Schema.String.check(Schema.isBetweenLength(1, 200)),
+  file: Schema.instanceOf(Blob),
+});
+
+type StickerFormBody = typeof StickerFormBody.Type;
+
+const buildStickerFormData = (body: StickerFormBody) =>
+  Schema.decodeEffect(StickerFormBody)(body).pipe(
+    Effect.map((valid) => {
+      const form = new FormData();
+      form.set("name", valid.name);
+      form.set("description", valid.description);
+      form.set("tags", valid.tags);
+      form.set("file", valid.file, "sticker.png");
+
+      return form;
+    }),
+  );
+
+const EditAttachmentItem = Schema.Union([PartialAttachment, UploadAttachment]);
+
+const EditMessageBody = Schema.Struct({
+  content: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_000))),
+  attachments: Schema.optionalKey(Schema.Array(PartialAttachment)),
+});
+
+const EditMessageMultipartBody = Schema.Struct({
+  content: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_000))),
+  attachments: Schema.Array(EditAttachmentItem).check(Schema.isBetweenLength(1, 10)),
+});
+
+const decodeJsonBody = (request: HttpClientRequest.HttpClientRequest) =>
+  Predicate.isTagged(request.body, "Uint8Array")
+    ? Option.some(new TextDecoder().decode(request.body.body))
+    : Option.none();
+
+test("Endpoint.withOptionalBody omits body when absent, encodes JSON when supplied, and rejects invalid bodies", async () => {
+  const captured: Array<{
+    method: string;
+    url: string;
+    bodyTag: string;
+    bodyText: Option.Option<string>;
+  }> = [];
+
+  const http = HttpClient.make((request) =>
+    Effect.sync(() => {
+      captured.push({
+        method: request.method,
+        url: Option.getOrThrow(HttpClientRequest.toUrl(request)).toString(),
+        bodyTag: request.body._tag,
+        bodyText: decodeJsonBody(request),
+      });
+
+      return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }));
+    }),
+  );
+
+  const staticPrune = Endpoint.postStatic(TestRoutes.GatewayInfo).pipe(
+    Endpoint.withOptionalBody(OptionalPruneBody),
+  );
+
+  const paramBan = Endpoint.put(TestRoutes.GuildMember).pipe(
+    Endpoint.withOptionalBody(OptionalPruneBody),
+  );
+
+  await runWithExecutor(http, (exec) =>
+    Effect.gen(function* () {
+      const callStatic = bindEndpoint(exec, staticPrune);
+      const callParam = bindEndpoint(exec, paramBan);
+
+      yield* callStatic();
+      yield* callStatic({});
+      yield* callStatic({ body: { days: 7 } });
+
+      const invalidStatic = yield* callStatic({ body: { days: 0 } }).pipe(Effect.flip);
+      expect(invalidStatic).toBeInstanceOf(HttpBody.HttpBodyError);
+
+      yield* callParam({ guildId: "g-1", userId: "u-1" });
+      yield* callParam({ guildId: "g-1", userId: "u-1", body: { days: 14 } });
+
+      const invalidParam = yield* callParam({
+        guildId: "g-1",
+        userId: "u-1",
+        body: { days: 99 },
+      }).pipe(Effect.flip);
+
+      expect(invalidParam).toBeInstanceOf(HttpBody.HttpBodyError);
+
+      expect(captured).toEqual([
+        {
+          method: "POST",
+          url: `${DISCORD_API_URL}/gateway`,
+          bodyTag: "Empty",
+          bodyText: Option.none(),
+        },
+        {
+          method: "POST",
+          url: `${DISCORD_API_URL}/gateway`,
+          bodyTag: "Empty",
+          bodyText: Option.none(),
+        },
+        {
+          method: "POST",
+          url: `${DISCORD_API_URL}/gateway`,
+          bodyTag: "Uint8Array",
+          bodyText: Option.some('{"days":7}'),
+        },
+        {
+          method: "PUT",
+          url: `${DISCORD_API_URL}/guilds/g-1/members/u-1`,
+          bodyTag: "Empty",
+          bodyText: Option.none(),
+        },
+        {
+          method: "PUT",
+          url: `${DISCORD_API_URL}/guilds/g-1/members/u-1`,
+          bodyTag: "Uint8Array",
+          bodyText: Option.some('{"days":14}'),
+        },
+      ]);
+    }),
+  );
+});
+
+test("Endpoint.withFormData sends always-multipart FormData and rejects invalid input before HTTP", async () => {
+  const forms: Array<FormData> = [];
+
+  const http = HttpClient.make((request) =>
+    Effect.sync(() => {
+      if (!Predicate.isTagged(request.body, "FormData")) {
+        throw new Error(`Expected FormData body, got ${request.body._tag}`);
+      }
+
+      forms.push(request.body.formData);
+
+      return jsonResponse(request, 201, { id: "sticker-1" });
+    }),
+  );
+
+  const createSticker = Endpoint.post(TestRoutes.GuildMember).pipe(
+    Endpoint.withFormData(buildStickerFormData),
+    Endpoint.withResponse(WebhookAck),
+  );
+
+  await runWithExecutor(http, (exec) =>
+    Effect.gen(function* () {
+      const call = bindEndpoint(exec, createSticker);
+
+      const invalid = yield* call({
+        guildId: "g-1",
+        userId: "u-1",
+        body: { name: "x", description: "too short name", tags: "wave", file: new Blob(["png"]) },
+      }).pipe(Effect.flip);
+
+      expect(invalid).toBeInstanceOf(Schema.SchemaError);
+      expect(forms).toHaveLength(0);
+
+      const created = yield* call({
+        guildId: "g-1",
+        userId: "u-1",
+        body: {
+          name: "wave_hi",
+          description: "Friendly wave",
+          tags: "wave",
+          file: new Blob(["png-bytes"]),
+        },
+      });
+
+      expect(created).toEqual({ id: "sticker-1" });
+      expect(forms).toHaveLength(1);
+
+      const uploaded = Option.getOrThrow(Option.fromUndefinedOr(forms[0]));
+      const form = yield* Effect.promise(() => new Response(uploaded).formData());
+      expect([...form.keys()]).toEqual(["name", "description", "tags", "file"]);
+      expect(form.get("name")).toBe("wave_hi");
+      expect(form.get("description")).toBe("Friendly wave");
+      expect(form.get("tags")).toBe("wave");
+
+      const file = form.get("file");
+
+      if (!(file instanceof File)) throw new Error("Expected file form entry");
+      expect(file.name).toBe("sticker.png");
+      expect(yield* Effect.promise(() => file.text())).toBe("png-bytes");
+    }),
+  );
+});
+
+test("Multipart.builder retains existing attachments alongside newly uploaded files and supports file-only sends", async () => {
+  const existingId = Schema.decodeSync(AttachmentId)("400000000000000001");
+  const forms: Array<FormData> = [];
+
+  const http = HttpClient.make((request) =>
+    Effect.sync(() => {
+      if (!Predicate.isTagged(request.body, "FormData")) {
+        throw new Error(`Expected FormData body, got ${request.body._tag}`);
+      }
+
+      forms.push(request.body.formData);
+
+      return jsonResponse(request, 200, { id: "msg-1" });
+    }),
+  );
+
+  const editMessage = Endpoint.patch(TestRoutes.GuildMember).pipe(
+    Endpoint.withMultipart(EditMessageBody, Multipart.builder(EditMessageMultipartBody)),
+    Endpoint.withResponse(WebhookAck),
+  );
+
+  const createFileOnly = Endpoint.post(TestRoutes.GuildMember).pipe(
+    Endpoint.withMultipart(CreateMessageBody, Multipart.builder(CreateMessageMultipartBody)),
+    Endpoint.withResponse(WebhookAck),
+  );
+
+  await runWithExecutor(http, (exec) =>
+    Effect.gen(function* () {
+      const callEdit = bindEndpoint(exec, editMessage);
+      const callCreate = bindEndpoint(exec, createFileOnly);
+
+      yield* callEdit({
+        guildId: "g-1",
+        userId: "u-1",
+        body: {
+          content: "updated caption",
+          attachments: [{ id: existingId, filename: "keep.png", description: "Existing" }],
+        },
+        files: [
+          { data: new Blob(["alpha"]), filename: "new.txt", description: "Added" },
+          { data: new Blob(["beta"]), filename: "plain.txt" },
+        ],
+      });
+
+      const editUploaded = Option.getOrThrow(Option.fromUndefinedOr(forms[0]));
+      const editForm = yield* Effect.promise(() => new Response(editUploaded).formData());
+      expect([...editForm.keys()]).toEqual(["payload_json", "files[0]", "files[1]"]);
+
+      const editPayload = editForm.get("payload_json");
+
+      if (!Predicate.isString(editPayload)) throw new Error("Expected payload_json string");
+      expect(JSON.parse(editPayload)).toEqual({
+        content: "updated caption",
+        attachments: [
+          { id: "400000000000000001", filename: "keep.png", description: "Existing" },
+          { id: 0, filename: "new.txt", description: "Added" },
+          { id: 1, filename: "plain.txt" },
+        ],
+      });
+
+      const firstFile = editForm.get("files[0]");
+
+      if (!(firstFile instanceof File)) throw new Error("Expected files[0]");
+      expect(firstFile.name).toBe("new.txt");
+      expect(yield* Effect.promise(() => firstFile.text())).toBe("alpha");
+
+      const secondFile = editForm.get("files[1]");
+
+      if (!(secondFile instanceof File)) throw new Error("Expected files[1]");
+      expect(secondFile.name).toBe("plain.txt");
+      expect(yield* Effect.promise(() => secondFile.text())).toBe("beta");
+
+      yield* callCreate({
+        guildId: "g-1",
+        userId: "u-1",
+        body: {},
+        files: [{ data: new Blob(["only-file"]), filename: "only.txt" }],
+      });
+
+      const createUploaded = Option.getOrThrow(Option.fromUndefinedOr(forms[1]));
+      const createForm = yield* Effect.promise(() => new Response(createUploaded).formData());
+      expect([...createForm.keys()]).toEqual(["payload_json", "files[0]"]);
+
+      const createPayload = createForm.get("payload_json");
+
+      if (!Predicate.isString(createPayload)) throw new Error("Expected payload_json string");
+      expect(JSON.parse(createPayload)).toEqual({
+        attachments: [{ id: 0, filename: "only.txt" }],
+      });
+
+      const emptyFilesRejected = yield* callCreate({
+        guildId: "g-1",
+        userId: "u-1",
+        body: {},
+        files: [],
+      }).pipe(Effect.flip);
+
+      expect(emptyFilesRejected).toBeInstanceOf(HttpBody.HttpBodyError);
+      expect(forms).toHaveLength(2);
+    }),
+  );
+});
+
+test("Shared payload schemas validate DataUri, GatewayInfo, and Pagination.beforeAfter", () => {
+  expect(Schema.decodeSync(DataUri)("data:image/png;base64,iVBORw0KGgo=")).toBe(
+    "data:image/png;base64,iVBORw0KGgo=",
+  );
+  expect(Schema.decodeSync(DataUri)("data:image/webp;base64,UklGRg==")).toBe(
+    "data:image/webp;base64,UklGRg==",
+  );
+
+  for (const invalid of [
+    "https://cdn.discordapp.com/icon.png",
+    "data:text/plain;base64,SGVsbG8=",
+    "data:image/png;base64,",
+  ]) {
+    expect(() => Schema.decodeSync(DataUri)(invalid)).toThrow();
+  }
+
+  expect(Schema.decodeSync(GatewayInfo)({ url: "wss://gateway.discord.gg/" }).url.href).toBe(
+    "wss://gateway.discord.gg/",
+  );
+
+  const CursorQuery = Pagination.beforeAfter(MessageId, 50);
+  const messageId = Schema.decodeSync(MessageId)("200000000000000001");
+
+  expect(Schema.encodeSync(CursorQuery)({ before: messageId, limit: 25 })).toEqual({
+    before: "200000000000000001",
+    limit: 25,
+  });
+
+  expect(() => Schema.encodeSync(CursorQuery)({ before: messageId, after: messageId })).toThrow();
+  expect(() => Schema.encodeSync(CursorQuery)({ limit: 51 })).toThrow();
 });

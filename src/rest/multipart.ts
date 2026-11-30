@@ -1,8 +1,11 @@
 import { Effect, Option, Schema } from "effect";
 
-import { type CreateMessageBody, CreateMessageMultipartBody } from "./payloads";
+import type { BodySchema } from "./endpoint";
+import { CreateMessageMultipartBody, UploadAttachment } from "./payloads";
 
-const MessageUpload = Schema.Struct({
+export { UploadAttachment };
+
+export const UploadFile = Schema.Struct({
   data: Schema.instanceOf(Blob),
   filename: Schema.String.check(
     Schema.makeFilter((filename) => filename.isWellFormed() || "Expected valid Unicode"),
@@ -10,34 +13,78 @@ const MessageUpload = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
 });
 
-export type MessageUpload = typeof MessageUpload.Type;
+export type UploadFile = typeof UploadFile.Type;
 
-const MessageUploads = Schema.Array(MessageUpload).check(Schema.isBetweenLength(1, 10));
-const MultipartPayloadJson = Schema.fromJsonString(CreateMessageMultipartBody);
+export type MessageUpload = UploadFile;
 
-const formData = (body: CreateMessageBody, files: ReadonlyArray<MessageUpload>) =>
-  Effect.gen(function* () {
-    const uploads = yield* Schema.decodeEffect(MessageUploads)(files);
+const UploadFiles = Schema.Array(UploadFile).check(Schema.isBetweenLength(1, 10));
 
-    const attachments = uploads.map(({ filename, description }, id) =>
-      Option.match(Option.fromUndefinedOr(description), {
-        onNone: () => ({ id, filename }),
-        onSome: (value) => ({ id, filename, description: value }),
-      }),
-    );
+type AcceptsUploadAttachments<M extends BodySchema> = M["Type"] extends {
+  readonly attachments: ReadonlyArray<infer Attachment>;
+}
+  ? UploadAttachment extends Attachment
+    ? M
+    : never
+  : never;
 
-    const payload = yield* Schema.encodeEffect(MultipartPayloadJson)({ ...body, attachments });
+type MultipartBodyInput<M extends BodySchema> = Omit<M["Type"], "attachments"> & {
+  readonly attachments?: M["Type"] extends {
+    readonly attachments: ReadonlyArray<infer Attachment>;
+  }
+    ? ReadonlyArray<Attachment> | undefined
+    : never;
+};
 
-    const form = new FormData();
-    form.set("payload_json", payload);
+/**
+ * Create a Discord `multipart/form-data` builder for any payload schema whose `attachments`
+ * field accepts `UploadAttachment` entries. Existing caller-supplied `attachments` (such as
+ * retained attachments on message or webhook edits) are preserved before newly uploaded files.
+ */
+const builder = <const M extends BodySchema>(
+  multipartBodySchema: M & AcceptsUploadAttachments<M>,
+) => {
+  const payloadJson = Schema.fromJsonString(multipartBodySchema);
 
-    for (const [id, file] of uploads.entries()) {
-      form.set(`files[${id}]`, file.data, file.filename);
-    }
+  return (
+    body: MultipartBodyInput<M>,
+    files: ReadonlyArray<UploadFile>,
+  ): Effect.Effect<FormData, Schema.SchemaError> =>
+    Effect.gen(function* () {
+      const uploads = yield* Schema.decodeEffect(UploadFiles)(files);
 
-    return form;
-  });
+      const uploadedAttachments = uploads.map(({ filename, description }, id) =>
+        Option.match(Option.fromUndefinedOr(description), {
+          onNone: () => ({ id, filename }),
+          onSome: (value) => ({ id, filename, description: value }),
+        }),
+      );
+
+      const existingAttachments = Option.getOrElse(
+        Option.fromUndefinedOr(body.attachments),
+        () => [],
+      );
+
+      const attachments = [...existingAttachments, ...uploadedAttachments];
+
+      const payload = yield* Schema.encodeUnknownEffect(payloadJson)({
+        ...body,
+        attachments,
+      });
+
+      const form = new FormData();
+      form.set("payload_json", payload);
+
+      for (const [id, file] of uploads.entries()) {
+        form.set(`files[${id}]`, file.data, file.filename);
+      }
+
+      return form;
+    });
+};
+
+const formData = builder(CreateMessageMultipartBody);
 
 export const Multipart = {
+  builder,
   formData,
 };

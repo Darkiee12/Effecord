@@ -24,6 +24,10 @@ export type MultipartBuilder<B extends BodySchema, Upload> = (
   files: ReadonlyArray<Upload>,
 ) => Effect.Effect<FormData, Schema.SchemaError>;
 
+export type FormDataBuilder<Body, E = Schema.SchemaError> = (
+  body: Body,
+) => Effect.Effect<FormData, E>;
+
 type ParamsOf<R extends NamedRoute> = Schema.Schema.Type<R["params"]>;
 
 type StaticRoute<R extends NamedRoute> = keyof ParamsOf<R> extends never ? R : never;
@@ -304,6 +308,30 @@ const withBody =
       Request.json(request, schema, input.body),
     );
 
+const withOptionalBody =
+  <const B extends BodySchema>(schema: B) =>
+  <Mode extends EndpointMode, R extends NamedRoute, Input, ReqE, A, ResE>(
+    endpoint: Endpoint<Mode, R, Input, ReqE, A, ResE>,
+  ) =>
+    addOptional(endpoint, (request, input: Option.Option<{ readonly body?: B["Type"] }>) =>
+      input.pipe(
+        Option.flatMap(({ body }) => Option.fromUndefinedOr(body)),
+        Option.match({
+          onNone: () => Effect.succeed(request),
+          onSome: (body) => Request.json(request, schema, body),
+        }),
+      ),
+    );
+
+const withFormData =
+  <Body, E>(buildFormData: FormDataBuilder<Body, E>) =>
+  <Mode extends EndpointMode, R extends NamedRoute, Input, ReqE, A, ResE>(
+    endpoint: Endpoint<Mode, R, Input, ReqE, A, ResE>,
+  ) =>
+    addRequired(endpoint, (request, input: { readonly body: Body }) =>
+      buildFormData(input.body).pipe(Effect.map((form) => Request.multipart(request, form))),
+    );
+
 const withMultipart =
   <const B extends BodySchema, Upload>(bodySchema: B, buildFormData: MultipartBuilder<B, Upload>) =>
   <Mode extends EndpointMode, R extends NamedRoute, Input, ReqE, A, ResE>(
@@ -394,6 +422,8 @@ export const Endpoint = {
   deleteStatic: staticMethodFactory("DELETE"),
   withQuery,
   withBody,
+  withOptionalBody,
+  withFormData,
   withMultipart,
   withAuditLogReason,
   unauthenticated,

@@ -113,7 +113,7 @@ describe("thread resource models", () => {
       locked: false,
       invitable: true,
       create_timestamp: null,
-    };
+    } as const;
 
     const metadata = Schema.decodeSync(ThreadMetadata)(wire);
     expect(metadata.autoArchiveDuration).toBe(1440);
@@ -132,7 +132,7 @@ describe("thread resource models", () => {
       auto_archive_duration: 60,
       archive_timestamp: "2024-01-02T03:04:05.000Z",
       locked: false,
-    };
+    } as const;
 
     expect(Schema.encodeSync(ThreadMetadata)(Schema.decodeSync(ThreadMetadata)(wire))).toEqual(
       wire,
