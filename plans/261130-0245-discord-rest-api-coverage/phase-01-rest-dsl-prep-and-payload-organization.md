@@ -1,8 +1,8 @@
 ---
 phase: 1
-title: "REST DSL Prep and Payload Organization"
-status: pending
-effort: "2h"
+title: REST DSL Prep and Payload Organization
+status: completed
+effort: 2h
 ---
 
 # Phase 1: REST DSL Prep and Payload Organization

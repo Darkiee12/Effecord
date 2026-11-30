@@ -1,10 +1,17 @@
 ---
-title: "Complete Discord v10 REST API Coverage"
-description: "Scale Effecord's declarative REST Endpoints registry from 10 to ~135+ Discord API v10 endpoints across all resource domains using the pipeable Endpoint DSL"
-status: pending
+title: Complete Discord v10 REST API Coverage
+description: >-
+  Scale Effecord's declarative REST Endpoints registry from 10 to ~135+ Discord
+  API v10 endpoints across all resource domains using the pipeable Endpoint DSL
+status: completed
 priority: P1
-branch: "feature/initial-discord-api"
-tags: [rest, discord-v10, effect-v4, schema, endpoints]
+branch: feature/initial-discord-api
+tags:
+  - rest
+  - discord-v10
+  - effect-v4
+  - schema
+  - endpoints
 blockedBy: []
 blocks: []
 created: "2026-11-29T19:45:34.814Z"
@@ -52,13 +59,13 @@ All `DiscordRest` methods stay strictly 1 level deep (`rest.<namespace>.<verb>`)
 
 ## Phases
 
-| Phase | Name                                                                                                             | Status  |
-| ----- | ---------------------------------------------------------------------------------------------------------------- | ------- |
-| 1     | [REST DSL Prep and Payload Organization](./phase-01-rest-dsl-prep-and-payload-organization.md)                   | Pending |
-| 2     | [Core Messaging Channels Threads and Users](./phase-02-core-messaging-channels-threads-and-users.md)             | Pending |
-| 3     | [Guilds Members Roles Bans and Moderation](./phase-03-guilds-members-roles-bans-and-moderation.md)               | Pending |
-| 4     | [Interactions Application Commands and Webhooks](./phase-04-interactions-application-commands-and-webhooks.md)   | Pending |
-| 5     | [Community Assets Moderation Events and Platform](./phase-05-community-assets-moderation-events-and-platform.md) | Pending |
+| Phase | Name                                                                                                             | Status    |
+| ----- | ---------------------------------------------------------------------------------------------------------------- | --------- |
+| 1     | [REST DSL Prep and Payload Organization](./phase-01-rest-dsl-prep-and-payload-organization.md)                   | Completed |
+| 2     | [Core Messaging Channels Threads and Users](./phase-02-core-messaging-channels-threads-and-users.md)             | Completed |
+| 3     | [Guilds Members Roles Bans and Moderation](./phase-03-guilds-members-roles-bans-and-moderation.md)               | Completed |
+| 4     | [Interactions Application Commands and Webhooks](./phase-04-interactions-application-commands-and-webhooks.md)   | Completed |
+| 5     | [Community Assets Moderation Events and Platform](./phase-05-community-assets-moderation-events-and-platform.md) | Completed |
 
 ## Dependencies
 

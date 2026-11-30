@@ -1,8 +1,8 @@
 ---
 phase: 4
-title: "Interactions Application Commands and Webhooks"
-status: pending
-effort: "5h"
+title: Interactions Application Commands and Webhooks
+status: completed
+effort: 5h
 ---
 
 # Phase 4: Interactions Application Commands and Webhooks

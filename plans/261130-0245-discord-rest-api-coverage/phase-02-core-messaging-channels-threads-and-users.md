@@ -1,8 +1,8 @@
 ---
 phase: 2
-title: "Core Messaging Channels Threads and Users"
-status: pending
-effort: "4h"
+title: Core Messaging Channels Threads and Users
+status: completed
+effort: 4h
 ---
 
 # Phase 2: Core Messaging Channels Threads and Users

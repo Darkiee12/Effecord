@@ -1,8 +1,8 @@
 ---
 phase: 3
-title: "Guilds Members Roles Bans and Moderation"
-status: pending
-effort: "4h"
+title: Guilds Members Roles Bans and Moderation
+status: completed
+effort: 4h
 ---
 
 # Phase 3: Guilds Members Roles Bans and Moderation

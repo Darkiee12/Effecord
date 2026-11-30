@@ -1,8 +1,8 @@
 ---
 phase: 5
-title: "Community Assets Moderation Events and Platform"
-status: pending
-effort: "4h"
+title: Community Assets Moderation Events and Platform
+status: completed
+effort: 4h
 ---
 
 # Phase 5: Community Assets Moderation Events and Platform
