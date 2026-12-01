@@ -1,17 +1,21 @@
 import { Array as Arr, Option, Predicate, Result, Schema } from "effect";
 
+import type { ChannelId } from "@/model/channel";
+import type { EmojiId } from "@/model/emoji";
 import {
   type ActionRowChildComponent,
   type ActionRowComponent,
+  type AttachmentId,
   type ButtonComponent,
   ButtonStyle,
+  type ChannelSelectComponent,
   type CheckboxComponent,
   type CheckboxGroupComponent,
   type CheckboxGroupOption,
-  type ChannelSelectComponent,
   ComponentType,
   type ContainerChildComponent,
   type ContainerComponent,
+  type ContentScanMetadata,
   type FileComponent,
   type FileUploadComponent,
   type InteractiveButtonComponent,
@@ -38,20 +42,27 @@ import {
   type TextInputComponent,
   TextInputStyle,
   type ThumbnailComponent,
+  type UnfurledMediaFlags,
   type UnfurledMediaItem,
   type UserSelectComponent,
 } from "@/model/message";
-import type { EmojiId } from "@/model/emoji";
-import type { SkuId } from "@/model/user";
+import type { RoleId } from "@/model/role";
+import type * as Snowflake from "@/model/snowflake";
+import type { SkuId, UserId } from "@/model/user";
+
+const MAX_ACCENT_COLOR = 0xffffff;
+const MAX_ACTION_ROW_BUTTONS = 5;
+const MAX_SECTION_TEXTS = 3;
+const MAX_MEDIA_GALLERY_ITEMS = 10;
+const MAX_SELECT_OPTIONS = 25;
 
 /**
- * Failure produced when a hand-assembled or dynamically built component tree
- * violates a Discord component constraint (child counts, option limits, ...).
+ * Failure produced when a component tree violates a Discord component constraint.
  */
-export class ComponentValidationError extends Schema.TaggedError<ComponentValidationError>()(
-  "ComponentValidationError",
-  { reason: Schema.String },
-) {
+export class ComponentValidationError extends Schema.TaggedError<
+  ComponentValidationError,
+  { readonly brand: unique symbol }
+>()("ComponentValidationError", { reason: Schema.String }) {
   override get message(): string {
     return this.reason;
   }
@@ -92,33 +103,106 @@ export type AtLeastOne<A> = readonly [A, ...ReadonlyArray<A>];
  */
 export type AtLeastTwo<A> = readonly [A, A, ...ReadonlyArray<A>];
 
-const MessageComponentType = Schema.toType(MessageComponent);
-
-const ModalComponentType = Schema.toType(ModalComponent);
-
-const validateMessageWith = Schema.decodeResult(MessageComponentType);
-
-const validateModalWith = Schema.decodeResult(ModalComponentType);
+const encodeMessageComponent = Schema.encodeResult(MessageComponent);
+const decodeMessageComponent = Schema.decodeResult(MessageComponent);
+const encodeModalComponent = Schema.encodeResult(ModalComponent);
+const decodeModalComponent = Schema.decodeResult(ModalComponent);
 
 const toValidationError = (error: Schema.SchemaError): ComponentValidationError =>
   new ComponentValidationError({ reason: error.message });
 
+const unwrapValidation = <A>(result: Result.Result<A, ComponentValidationError>): A => {
+  if (Result.isFailure(result)) {
+    throw result.failure;
+  }
+
+  return result.success;
+};
+
+const isSelectComponent = (component: ActionRowChildComponent): boolean =>
+  component.type === ComponentType.enums.StringSelect ||
+  component.type === ComponentType.enums.UserSelect ||
+  component.type === ComponentType.enums.RoleSelect ||
+  component.type === ComponentType.enums.MentionableSelect ||
+  component.type === ComponentType.enums.ChannelSelect;
+
+const validateActionRowChildren = (
+  components: ReadonlyArray<ActionRowChildComponent>,
+): Result.Result<void, ComponentValidationError> => {
+  if (components.length === 0) {
+    return Result.fail(
+      new ComponentValidationError({ reason: "Action row must contain at least 1 component" }),
+    );
+  }
+
+  const selectCount = Arr.filter(components, isSelectComponent).length;
+
+  if (selectCount > 1 || (selectCount === 1 && components.length > 1)) {
+    return Result.fail(
+      new ComponentValidationError({
+        reason: "Action row may contain either a single select menu or up to 5 buttons",
+      }),
+    );
+  }
+
+  if (components.length > MAX_ACTION_ROW_BUTTONS) {
+    return Result.fail(
+      new ComponentValidationError({
+        reason: `Action row may contain at most ${MAX_ACTION_ROW_BUTTONS} buttons`,
+      }),
+    );
+  }
+
+  return Result.void;
+};
+
 /**
- * Validate a message component tree against the Discord schemas, returning the
- * component untouched on success and a typed failure otherwise.
+ * Validate a message component tree against the Discord schemas via round-trip encode/decode.
  */
 export const validateMessageComponent = (
   component: MessageComponent,
-): Result.Result<MessageComponent, ComponentValidationError> =>
-  Result.mapError(validateMessageWith(component), toValidationError);
+): Result.Result<MessageComponent, ComponentValidationError> => {
+  if (component.type === ComponentType.enums.ActionRow) {
+    const rowCheck = validateActionRowChildren(component.components);
+
+    if (Result.isFailure(rowCheck)) {
+      return Result.fail(rowCheck.failure);
+    }
+  }
+
+  if (component.type === ComponentType.enums.Container) {
+    const color = Option.fromUndefinedOr(component.accentColor).pipe(
+      Option.flatMap(Option.fromNullishOr),
+    );
+
+    if (
+      Option.isSome(color) &&
+      (!Number.isInteger(color.value) || color.value < 0 || color.value > MAX_ACCENT_COLOR)
+    ) {
+      return Result.fail(
+        new ComponentValidationError({
+          reason: `Container accentColor must be an integer between 0 and ${MAX_ACCENT_COLOR}`,
+        }),
+      );
+    }
+  }
+
+  return encodeMessageComponent(component).pipe(
+    Result.flatMap(decodeMessageComponent),
+    Result.mapError(toValidationError),
+  );
+};
 
 /**
- * Validate a modal component (label, text display, or label child).
+ * Validate a modal component (label, text display, or label child) via round-trip encode/decode.
  */
 export const validateModalComponent = (
   component: ModalComponent,
 ): Result.Result<ModalComponent, ComponentValidationError> =>
-  Result.mapError(validateModalWith(component), toValidationError);
+  encodeModalComponent(component).pipe(
+    Result.flatMap(decodeModalComponent),
+    Result.mapError(toValidationError),
+  );
 
 /**
  * Validate a list of message components, short-circuiting on the first failure.
@@ -129,11 +213,47 @@ export const validateMessageComponents = (
   Result.all(Arr.map(components, validateMessageComponent));
 
 /**
- * Optional fields shared by every button variant.
+ * Accepted emoji input for buttons and select options: a unicode string or a {@link PartialComponentEmoji}.
+ */
+export type PartialComponentEmojiInput = string | PartialComponentEmoji;
+
+const normalizeEmoji = (emoji: PartialComponentEmojiInput): PartialComponentEmoji =>
+  Predicate.isString(emoji) ? { name: emoji } : emoji;
+
+/**
+ * Build a {@link PartialComponentEmoji}.
+ */
+export const componentEmoji = (options: PartialComponentEmoji): PartialComponentEmoji => ({
+  ...options,
+});
+
+/**
+ * Build a unicode emoji reference usable on buttons and select options.
+ */
+export const unicodeComponentEmoji = (name: string): PartialComponentEmoji => ({ name });
+
+/**
+ * Optional fields of {@link customComponentEmoji}.
+ */
+export interface CustomComponentEmojiOptions {
+  readonly name?: string | null;
+  readonly animated?: boolean;
+}
+
+/**
+ * Build a custom emoji reference usable on buttons and select options.
+ */
+export const customComponentEmoji = (
+  id: EmojiId,
+  options?: CustomComponentEmojiOptions,
+): PartialComponentEmoji => ({ id, ...options });
+
+/**
+ * Optional fields shared by interactive and link buttons.
  */
 export interface ButtonOptions {
   readonly label?: string;
-  readonly emoji?: PartialComponentEmoji;
+  readonly emoji?: PartialComponentEmojiInput;
   readonly disabled?: boolean;
   readonly id?: number;
 }
@@ -162,16 +282,89 @@ export interface PremiumButtonOptions {
 }
 
 /**
- * Build an interactive button of any of the four interactive styles.
+ * Discriminated options accepted by {@link button}.
  */
-export const button = (
+export type ButtonConstructorOptions =
+  | ({
+      readonly style: InteractiveButtonComponent["style"];
+    } & InteractiveButtonOptions)
+  | ({
+      readonly style: typeof ButtonStyle.enums.Link;
+    } & LinkButtonOptions)
+  | ({
+      readonly style: typeof ButtonStyle.enums.Premium;
+    } & PremiumButtonOptions);
+
+interface NormalizedButtonOptions {
+  readonly label?: string;
+  readonly emoji?: PartialComponentEmoji;
+  readonly disabled?: boolean;
+  readonly id?: number;
+}
+
+const normalizeButtonOptions = (options: ButtonOptions): NormalizedButtonOptions => {
+  const { emoji, ...rest } = options;
+
+  return Option.match(Option.fromUndefinedOr(emoji), {
+    onNone: () => rest,
+    onSome: (resolvedEmoji) => ({ ...rest, emoji: normalizeEmoji(resolvedEmoji) }),
+  });
+};
+
+/**
+ * Build a button from either `(style, options)` or a unified options object.
+ */
+export function button(options: ButtonConstructorOptions): ButtonComponent;
+export function button(
   style: InteractiveButtonComponent["style"],
   options: InteractiveButtonOptions,
-): InteractiveButtonComponent => ({
-  type: ComponentType.enums.Button,
-  style,
-  ...options,
-});
+): InteractiveButtonComponent;
+export function button(
+  styleOrOptions: InteractiveButtonComponent["style"] | ButtonConstructorOptions,
+  maybeOptions?: InteractiveButtonOptions,
+): ButtonComponent {
+  if (Predicate.isNumber(styleOrOptions)) {
+    const resolved = Option.getOrThrow(Option.fromUndefinedOr(maybeOptions));
+    const { customId, ...rest } = resolved;
+
+    return {
+      type: ComponentType.enums.Button,
+      style: styleOrOptions,
+      customId,
+      ...normalizeButtonOptions(rest),
+    };
+  }
+
+  if (styleOrOptions.style === ButtonStyle.enums.Link) {
+    const { style: _style, url, ...rest } = styleOrOptions;
+
+    return {
+      type: ComponentType.enums.Button,
+      style: ButtonStyle.enums.Link,
+      url,
+      ...normalizeButtonOptions(rest),
+    };
+  }
+
+  if (styleOrOptions.style === ButtonStyle.enums.Premium) {
+    const { style: _style, ...rest } = styleOrOptions;
+
+    return {
+      type: ComponentType.enums.Button,
+      style: ButtonStyle.enums.Premium,
+      ...rest,
+    };
+  }
+
+  const { style, customId, ...rest } = styleOrOptions;
+
+  return {
+    type: ComponentType.enums.Button,
+    style,
+    customId,
+    ...normalizeButtonOptions(rest),
+  };
+}
 
 /**
  * Build a blurple `Primary` button.
@@ -200,11 +393,16 @@ export const dangerButton = (options: InteractiveButtonOptions): InteractiveButt
 /**
  * Build a `Link` button that navigates to `url` instead of firing an interaction.
  */
-export const linkButton = (options: LinkButtonOptions): LinkButtonComponent => ({
-  type: ComponentType.enums.Button,
-  style: ButtonStyle.enums.Link,
-  ...options,
-});
+export const linkButton = (options: LinkButtonOptions): LinkButtonComponent => {
+  const { url, ...rest } = options;
+
+  return {
+    type: ComponentType.enums.Button,
+    style: ButtonStyle.enums.Link,
+    url,
+    ...normalizeButtonOptions(rest),
+  };
+};
 
 /**
  * Build a `Premium` purchase button for a SKU.
@@ -216,43 +414,91 @@ export const premiumButton = (options: PremiumButtonOptions): PremiumButtonCompo
 });
 
 /**
- * Build a unicode emoji reference usable on buttons and select options.
- */
-export const unicodeComponentEmoji = (name: string): PartialComponentEmoji => ({ name });
-
-/**
- * Optional fields of {@link customComponentEmoji}.
- */
-export interface CustomComponentEmojiOptions {
-  readonly name?: string;
-  readonly animated?: boolean;
-}
-
-/**
- * Build a custom emoji reference usable on buttons and select options.
- */
-export const customComponentEmoji = (
-  id: EmojiId,
-  options?: CustomComponentEmojiOptions,
-): PartialComponentEmoji => ({ id, ...options });
-
-/**
  * Optional fields of {@link selectOption}.
  */
 export interface SelectOptionExtras {
   readonly description?: string;
-  readonly emoji?: PartialComponentEmoji;
+  readonly emoji?: PartialComponentEmojiInput;
   readonly default?: boolean;
+}
+
+/**
+ * Object options accepted by {@link selectOption}.
+ */
+export interface SelectOptionInput extends SelectOptionExtras {
+  readonly label: string;
+  readonly value: string;
 }
 
 /**
  * Build one string-select option.
  */
-export const selectOption = (
+export function selectOption(options: SelectOptionInput): SelectOption;
+export function selectOption(
   label: string,
   value: string,
   extras?: SelectOptionExtras,
-): SelectOption => ({ label, value, ...extras });
+): SelectOption;
+export function selectOption(
+  labelOrOptions: string | SelectOptionInput,
+  value?: string,
+  extras?: SelectOptionExtras,
+): SelectOption {
+  const input: SelectOptionInput = Predicate.isString(labelOrOptions)
+    ? {
+        label: labelOrOptions,
+        value: Option.getOrElse(Option.fromUndefinedOr(value), () => ""),
+        ...extras,
+      }
+    : labelOrOptions;
+
+  const { emoji, ...rest } = input;
+
+  return Option.match(Option.fromUndefinedOr(emoji), {
+    onNone: () => rest,
+    onSome: (resolvedEmoji) => ({ ...rest, emoji: normalizeEmoji(resolvedEmoji) }),
+  });
+}
+
+/**
+ * Build a {@link SelectDefaultValue}.
+ */
+export function selectDefaultValue(options: SelectDefaultValue): SelectDefaultValue;
+export function selectDefaultValue(
+  id: typeof Snowflake.Snowflake.Type,
+  type: SelectDefaultValue["type"],
+): SelectDefaultValue;
+export function selectDefaultValue(
+  idOrOptions: typeof Snowflake.Snowflake.Type | SelectDefaultValue,
+  type?: SelectDefaultValue["type"],
+): SelectDefaultValue {
+  if (Predicate.isBigInt(idOrOptions)) {
+    return {
+      id: idOrOptions,
+      type: Option.getOrElse(Option.fromUndefinedOr(type), () => "user" as const),
+    };
+  }
+
+  return idOrOptions;
+}
+
+/**
+ * Build a default user value for user or mentionable selects.
+ */
+export const userDefaultValue = (id: UserId): SelectDefaultValue => ({ id, type: "user" });
+
+/**
+ * Build a default role value for role or mentionable selects.
+ */
+export const roleDefaultValue = (id: RoleId): SelectDefaultValue => ({ id, type: "role" });
+
+/**
+ * Build a default channel value for channel selects.
+ */
+export const channelDefaultValue = (id: ChannelId): SelectDefaultValue => ({
+  id,
+  type: "channel",
+});
 
 /**
  * Optional fields shared by every select menu.
@@ -292,10 +538,18 @@ export interface ChannelSelectOptions extends EntitySelectOptions {
 /**
  * Build a string select menu with up to 25 options.
  */
-export const stringSelect = (options: StringSelectOptions): StringSelectComponent => ({
-  type: ComponentType.enums.StringSelect,
-  ...options,
-});
+export const stringSelect = (options: StringSelectOptions): StringSelectComponent => {
+  if (options.options.length > MAX_SELECT_OPTIONS) {
+    throw new ComponentValidationError({
+      reason: `String select may have at most ${MAX_SELECT_OPTIONS} options`,
+    });
+  }
+
+  return {
+    type: ComponentType.enums.StringSelect,
+    ...options,
+  };
+};
 
 /**
  * Build a user select menu.
@@ -330,40 +584,121 @@ export const channelSelect = (options: ChannelSelectOptions): ChannelSelectCompo
 });
 
 /**
- * Call signatures of {@link actionRow}: up to five buttons, or exactly one select menu.
+ * Options accepted by {@link actionRow}.
  */
-export interface ActionRowConstructor {
-  (...buttons: UpToFive<ButtonComponent>): ActionRowComponent;
-  (select: SelectComponent): ActionRowComponent;
+export interface ActionRowOptions {
+  readonly components: ReadonlyArray<ActionRowChildComponent>;
+  readonly id?: number;
 }
+
+const isRowChildArray = (
+  value:
+    | ActionRowChildComponent
+    | ReadonlyArray<ActionRowChildComponent>
+    | ActionRowOptions
+    | { readonly id?: number },
+): value is ReadonlyArray<ActionRowChildComponent> => Array.isArray(value);
+
+const isActionRowOptions = (
+  value:
+    | ActionRowChildComponent
+    | ReadonlyArray<ActionRowChildComponent>
+    | ActionRowOptions
+    | { readonly id?: number },
+): value is ActionRowOptions => !Array.isArray(value) && "components" in value;
+
+const isRowChildComponent = (
+  value:
+    | ActionRowChildComponent
+    | ReadonlyArray<ActionRowChildComponent>
+    | ActionRowOptions
+    | { readonly id?: number },
+): value is ActionRowChildComponent => !Array.isArray(value) && "type" in value;
 
 /**
  * Build an action row holding up to five buttons or a single select menu.
  */
-export const actionRow: ActionRowConstructor = (
-  ...components: ReadonlyArray<ActionRowChildComponent>
-): ActionRowComponent => ({
-  type: ComponentType.enums.ActionRow,
-  components,
-});
+export function actionRow(...buttons: UpToFive<ButtonComponent>): ActionRowComponent;
+export function actionRow(select: SelectComponent): ActionRowComponent;
+export function actionRow(
+  components: ReadonlyArray<ActionRowChildComponent>,
+  options?: { readonly id?: number },
+): ActionRowComponent;
+export function actionRow(options: ActionRowOptions): ActionRowComponent;
+export function actionRow(
+  ...args: ReadonlyArray<
+    | ActionRowChildComponent
+    | ReadonlyArray<ActionRowChildComponent>
+    | ActionRowOptions
+    | { readonly id?: number }
+    | undefined
+  >
+): ActionRowComponent {
+  const first = Option.getOrThrow(Option.fromUndefinedOr(args[0]));
+
+  if (isRowChildArray(first)) {
+    const idOpt = Option.fromUndefinedOr(args[1]).pipe(
+      Option.filter(
+        (value): value is { readonly id?: number } =>
+          Predicate.isObject(value) && !("type" in value) && !Array.isArray(value),
+      ),
+      Option.flatMap((value) => Option.fromUndefinedOr(value.id)),
+    );
+
+    const row: ActionRowComponent = Option.match(idOpt, {
+      onNone: () => ({ type: ComponentType.enums.ActionRow, components: first }),
+      onSome: (id) => ({ type: ComponentType.enums.ActionRow, components: first, id }),
+    });
+
+    unwrapValidation(validateActionRowChildren(row.components));
+
+    return row;
+  }
+
+  if (isActionRowOptions(first)) {
+    const row: ActionRowComponent = {
+      type: ComponentType.enums.ActionRow,
+      ...first,
+    };
+
+    unwrapValidation(validateActionRowChildren(row.components));
+
+    return row;
+  }
+
+  const children: Array<ActionRowChildComponent> = [];
+
+  for (const item of args) {
+    const resolved = Option.fromUndefinedOr(item);
+
+    if (Option.isSome(resolved) && isRowChildComponent(resolved.value)) {
+      children.push(resolved.value);
+    }
+  }
+
+  unwrapValidation(validateActionRowChildren(children));
+
+  return {
+    type: ComponentType.enums.ActionRow,
+    components: children,
+  };
+}
 
 /**
  * Build an action row from a dynamically sized list, validating Discord's child limits.
  */
 export const actionRowOf = (
   components: ReadonlyArray<ActionRowChildComponent>,
-): Result.Result<ActionRowComponent, ComponentValidationError> =>
-  Result.mapError(
-    Result.map(
-      validateMessageWith({ type: ComponentType.enums.ActionRow, components }),
-      (validated) => validated,
-    ),
-    toValidationError,
-  ).pipe(Result.flatMap(() => Result.succeed(actionRow(...fromChildren(components)))));
+  options?: { readonly id?: number },
+): Result.Result<ActionRowComponent, ComponentValidationError> => {
+  const row: ActionRowComponent = {
+    type: ComponentType.enums.ActionRow,
+    components,
+    ...options,
+  };
 
-const fromChildren = (
-  components: ReadonlyArray<ActionRowChildComponent>,
-): UpToFive<ButtonComponent> => components as never;
+  return Result.map(validateActionRowChildren(row.components), () => row);
+};
 
 /**
  * Optional fields of text inputs.
@@ -378,11 +713,11 @@ export interface TextInputExtras {
 }
 
 /**
- * Options for {@link textInput}.
+ * Options for {@link textInput}. Defaults `style` to `TextInputStyle.enums.Short`.
  */
 export interface TextInputOptions extends TextInputExtras {
   readonly customId: string;
-  readonly style: TextInputStyle;
+  readonly style?: TextInputStyle;
 }
 
 /**
@@ -393,12 +728,17 @@ export interface FixedStyleTextInputOptions extends TextInputExtras {
 }
 
 /**
- * Build a modal text input of an explicit style.
+ * Build a modal text input (defaults `style` to `Short` when omitted).
  */
-export const textInput = (options: TextInputOptions): TextInputComponent => ({
-  type: ComponentType.enums.TextInput,
-  ...options,
-});
+export const textInput = (options: TextInputOptions): TextInputComponent => {
+  const { style, ...rest } = options;
+
+  return {
+    type: ComponentType.enums.TextInput,
+    style: Option.getOrElse(Option.fromUndefinedOr(style), () => TextInputStyle.enums.Short),
+    ...rest,
+  };
+};
 
 /**
  * Build a single-line modal text input.
@@ -427,10 +767,18 @@ export interface FileUploadOptions {
 /**
  * Build a modal file upload.
  */
-export const fileUpload = (options: FileUploadOptions): FileUploadComponent => ({
-  type: ComponentType.enums.FileUpload,
-  ...options,
-});
+export const fileUpload = (options: FileUploadOptions): FileUploadComponent => {
+  if (Option.exists(Option.fromUndefinedOr(options.fileTypes), (types) => types.length > 10)) {
+    throw new ComponentValidationError({
+      reason: "FileUpload may specify at most 10 fileTypes",
+    });
+  }
+
+  return {
+    type: ComponentType.enums.FileUpload,
+    ...options,
+  };
+};
 
 /**
  * Optional fields of choice options ({@link radioOption}, {@link checkboxOption}).
@@ -441,29 +789,79 @@ export interface ChoiceOptionExtras {
 }
 
 /**
+ * Object options accepted by {@link radioOption} and {@link checkboxOption}.
+ */
+export interface ChoiceOptionInput extends ChoiceOptionExtras {
+  readonly value: string;
+  readonly label: string;
+}
+
+/**
  * Build one radio group option.
  */
-export const radioOption = (
+export function radioOption(options: ChoiceOptionInput): RadioGroupOption;
+export function radioOption(
   value: string,
   label: string,
   extras?: ChoiceOptionExtras,
-): RadioGroupOption => ({ value, label, ...extras });
+): RadioGroupOption;
+export function radioOption(
+  valueOrOptions: string | ChoiceOptionInput,
+  label?: string,
+  extras?: ChoiceOptionExtras,
+): RadioGroupOption {
+  if (Predicate.isString(valueOrOptions)) {
+    return {
+      value: valueOrOptions,
+      label: Option.getOrElse(Option.fromUndefinedOr(label), () => ""),
+      ...extras,
+    };
+  }
+
+  return valueOrOptions;
+}
+
+/**
+ * Alias for {@link radioOption}.
+ */
+export const radioGroupOption = radioOption;
 
 /**
  * Build one checkbox group option.
  */
-export const checkboxOption = (
+export function checkboxOption(options: ChoiceOptionInput): CheckboxGroupOption;
+export function checkboxOption(
   value: string,
   label: string,
   extras?: ChoiceOptionExtras,
-): CheckboxGroupOption => ({ value, label, ...extras });
+): CheckboxGroupOption;
+export function checkboxOption(
+  valueOrOptions: string | ChoiceOptionInput,
+  label?: string,
+  extras?: ChoiceOptionExtras,
+): CheckboxGroupOption {
+  if (Predicate.isString(valueOrOptions)) {
+    return {
+      value: valueOrOptions,
+      label: Option.getOrElse(Option.fromUndefinedOr(label), () => ""),
+      ...extras,
+    };
+  }
+
+  return valueOrOptions;
+}
+
+/**
+ * Alias for {@link checkboxOption}.
+ */
+export const checkboxGroupOption = checkboxOption;
 
 /**
  * Options for {@link radioGroup}; Discord requires between two and ten options.
  */
 export interface RadioGroupOptions {
   readonly customId: string;
-  readonly options: AtLeastTwo<RadioGroupOption>;
+  readonly options: ReadonlyArray<RadioGroupOption>;
   readonly required?: boolean;
   readonly id?: number;
 }
@@ -471,17 +869,25 @@ export interface RadioGroupOptions {
 /**
  * Build a modal radio group.
  */
-export const radioGroup = (options: RadioGroupOptions): RadioGroupComponent => ({
-  type: ComponentType.enums.RadioGroup,
-  ...options,
-});
+export const radioGroup = (options: RadioGroupOptions): RadioGroupComponent => {
+  if (options.options.length < 2 || options.options.length > 10) {
+    throw new ComponentValidationError({
+      reason: "RadioGroup requires between 2 and 10 options",
+    });
+  }
+
+  return {
+    type: ComponentType.enums.RadioGroup,
+    ...options,
+  };
+};
 
 /**
  * Options for {@link checkboxGroup}; Discord requires between one and ten options.
  */
 export interface CheckboxGroupOptions {
   readonly customId: string;
-  readonly options: AtLeastOne<CheckboxGroupOption>;
+  readonly options: ReadonlyArray<CheckboxGroupOption>;
   readonly minValues?: number;
   readonly maxValues?: number;
   readonly required?: boolean;
@@ -491,10 +897,18 @@ export interface CheckboxGroupOptions {
 /**
  * Build a modal checkbox group.
  */
-export const checkboxGroup = (options: CheckboxGroupOptions): CheckboxGroupComponent => ({
-  type: ComponentType.enums.CheckboxGroup,
-  ...options,
-});
+export const checkboxGroup = (options: CheckboxGroupOptions): CheckboxGroupComponent => {
+  if (options.options.length < 1 || options.options.length > 10) {
+    throw new ComponentValidationError({
+      reason: "CheckboxGroup requires between 1 and 10 options",
+    });
+  }
+
+  return {
+    type: ComponentType.enums.CheckboxGroup,
+    ...options,
+  };
+};
 
 /**
  * Options for {@link checkbox}.
@@ -522,27 +936,69 @@ export interface LabelExtras {
 }
 
 /**
+ * Object options accepted by {@link label}.
+ */
+export interface LabelOptions extends LabelExtras {
+  readonly label: string;
+  readonly component: LabelChildComponent;
+}
+
+/**
  * Wrap exactly one modal input (text input, select, file upload, radio group, checkbox group,
  * or checkbox) in a labelled row.
  */
-export const label = (
+export function label(options: LabelOptions): LabelComponent;
+export function label(
   text: string,
   component: LabelChildComponent,
   extras?: LabelExtras,
-): LabelComponent => ({
-  type: ComponentType.enums.Label,
-  label: text,
-  component,
-  ...extras,
-});
+): LabelComponent;
+export function label(
+  textOrOptions: string | LabelOptions,
+  component?: LabelChildComponent,
+  extras?: LabelExtras,
+): LabelComponent {
+  if (Predicate.isString(textOrOptions)) {
+    return {
+      type: ComponentType.enums.Label,
+      label: textOrOptions,
+      component: Option.getOrThrow(Option.fromUndefinedOr(component)),
+      ...extras,
+    };
+  }
+
+  return {
+    type: ComponentType.enums.Label,
+    ...textOrOptions,
+  };
+}
 
 /**
  * Media accepted by V2 components: a bare URL (`https://` or `attachment://`) or a full media item.
  */
 export type MediaInput = string | UnfurledMediaItem;
 
-const toMedia = (media: MediaInput): UnfurledMediaItem =>
-  Predicate.isString(media) ? { url: media } : media;
+/**
+ * Options for {@link unfurledMedia}.
+ */
+export interface UnfurledMediaOptions {
+  readonly url: string;
+  readonly proxyUrl?: string;
+  readonly height?: number | null;
+  readonly width?: number | null;
+  readonly placeholder?: string;
+  readonly placeholderVersion?: number;
+  readonly contentType?: string;
+  readonly flags?: UnfurledMediaFlags;
+  readonly contentScanMetadata?: ContentScanMetadata;
+  readonly attachmentId?: AttachmentId;
+}
+
+/**
+ * Construct an {@link UnfurledMediaItem} from a URL string or options object.
+ */
+export const unfurledMedia = (input: string | UnfurledMediaOptions): UnfurledMediaItem =>
+  Predicate.isString(input) ? { url: input } : input;
 
 /**
  * Reference a file uploaded alongside the message as `attachment://<filename>`.
@@ -552,12 +1008,38 @@ export const attachmentMedia = (filename: string): UnfurledMediaItem => ({
 });
 
 /**
+ * Options for {@link textDisplay}.
+ */
+export interface TextDisplayOptions {
+  readonly content: string;
+  readonly id?: number;
+}
+
+/**
  * Build a text display component (markdown text).
  */
-export const textDisplay = (content: string): TextDisplayComponent => ({
-  type: ComponentType.enums.TextDisplay,
-  content,
-});
+export function textDisplay(options: TextDisplayOptions): TextDisplayComponent;
+export function textDisplay(
+  content: string,
+  options?: { readonly id?: number },
+): TextDisplayComponent;
+export function textDisplay(
+  contentOrOptions: string | TextDisplayOptions,
+  options?: { readonly id?: number },
+): TextDisplayComponent {
+  if (Predicate.isString(contentOrOptions)) {
+    return {
+      type: ComponentType.enums.TextDisplay,
+      content: contentOrOptions,
+      ...options,
+    };
+  }
+
+  return {
+    type: ComponentType.enums.TextDisplay,
+    ...contentOrOptions,
+  };
+}
 
 /**
  * Optional fields of {@link thumbnail}.
@@ -569,13 +1051,37 @@ export interface ThumbnailOptions {
 }
 
 /**
+ * Object options accepted by {@link thumbnail}.
+ */
+export interface ThumbnailObjectOptions extends ThumbnailOptions {
+  readonly media: MediaInput;
+}
+
+/**
  * Build a thumbnail, usable as a section accessory.
  */
-export const thumbnail = (media: MediaInput, options?: ThumbnailOptions): ThumbnailComponent => ({
-  type: ComponentType.enums.Thumbnail,
-  media: toMedia(media),
-  ...options,
-});
+export function thumbnail(options: ThumbnailObjectOptions): ThumbnailComponent;
+export function thumbnail(media: MediaInput, options?: ThumbnailOptions): ThumbnailComponent;
+export function thumbnail(
+  mediaOrOptions: MediaInput | ThumbnailObjectOptions,
+  options?: ThumbnailOptions,
+): ThumbnailComponent {
+  if (Predicate.isString(mediaOrOptions) || "url" in mediaOrOptions) {
+    return {
+      type: ComponentType.enums.Thumbnail,
+      media: unfurledMedia(mediaOrOptions),
+      ...options,
+    };
+  }
+
+  const { media, ...rest } = mediaOrOptions;
+
+  return {
+    type: ComponentType.enums.Thumbnail,
+    media: unfurledMedia(media),
+    ...rest,
+  };
+}
 
 /**
  * Text accepted inside a section: raw markdown or a text display component.
@@ -586,16 +1092,55 @@ const toTextDisplay = (text: SectionText): TextDisplayComponent =>
   Predicate.isString(text) ? textDisplay(text) : text;
 
 /**
+ * Object options accepted by {@link section}.
+ */
+export interface SectionOptions {
+  readonly components: ReadonlyArray<SectionText>;
+  readonly accessory: ButtonComponent | ThumbnailComponent;
+  readonly id?: number;
+}
+
+/**
  * Build a section: one to three text blocks next to a button or thumbnail accessory.
  */
-export const section = (
+export function section(options: SectionOptions): SectionComponent;
+export function section(
   accessory: ButtonComponent | ThumbnailComponent,
   ...texts: UpToThree<SectionText>
-): SectionComponent => ({
-  type: ComponentType.enums.Section,
-  components: Arr.map(texts, toTextDisplay),
-  accessory,
-});
+): SectionComponent;
+export function section(
+  first: ButtonComponent | ThumbnailComponent | SectionOptions,
+  ...texts: ReadonlyArray<SectionText>
+): SectionComponent {
+  if ("components" in first) {
+    if (first.components.length === 0 || first.components.length > MAX_SECTION_TEXTS) {
+      throw new ComponentValidationError({
+        reason: `Section requires between 1 and ${MAX_SECTION_TEXTS} text display components`,
+      });
+    }
+
+    const { components, accessory, ...rest } = first;
+
+    return {
+      type: ComponentType.enums.Section,
+      components: Arr.map(components, toTextDisplay),
+      accessory,
+      ...rest,
+    };
+  }
+
+  if (texts.length === 0 || texts.length > MAX_SECTION_TEXTS) {
+    throw new ComponentValidationError({
+      reason: `Section requires between 1 and ${MAX_SECTION_TEXTS} text display components`,
+    });
+  }
+
+  return {
+    type: ComponentType.enums.Section,
+    components: Arr.map(texts, toTextDisplay),
+    accessory: first,
+  };
+}
 
 /**
  * Optional fields of {@link mediaGalleryItem}.
@@ -606,15 +1151,38 @@ export interface MediaGalleryItemOptions {
 }
 
 /**
+ * Object options accepted by {@link mediaGalleryItem}.
+ */
+export interface MediaGalleryItemObjectOptions extends MediaGalleryItemOptions {
+  readonly media: MediaInput;
+}
+
+/**
  * Build one media gallery item.
  */
-export const mediaGalleryItem = (
+export function mediaGalleryItem(options: MediaGalleryItemObjectOptions): MediaGalleryItem;
+export function mediaGalleryItem(
   media: MediaInput,
   options?: MediaGalleryItemOptions,
-): MediaGalleryItem => ({
-  media: toMedia(media),
-  ...options,
-});
+): MediaGalleryItem;
+export function mediaGalleryItem(
+  mediaOrOptions: MediaInput | MediaGalleryItemObjectOptions,
+  options?: MediaGalleryItemOptions,
+): MediaGalleryItem {
+  if (Predicate.isString(mediaOrOptions) || "url" in mediaOrOptions) {
+    return {
+      media: unfurledMedia(mediaOrOptions),
+      ...options,
+    };
+  }
+
+  const { media, ...rest } = mediaOrOptions;
+
+  return {
+    media: unfurledMedia(media),
+    ...rest,
+  };
+}
 
 /**
  * A gallery entry: a bare URL or a pre-built item.
@@ -625,12 +1193,55 @@ const toGalleryItem = (item: MediaGalleryItemInput): MediaGalleryItem =>
   Predicate.isString(item) ? mediaGalleryItem(item) : item;
 
 /**
+ * Object options accepted by {@link mediaGallery}.
+ */
+export interface MediaGalleryOptions {
+  readonly items: ReadonlyArray<MediaGalleryItemInput>;
+  readonly id?: number;
+}
+
+const isMediaGalleryOptions = (
+  value: MediaGalleryItemInput | MediaGalleryOptions,
+): value is MediaGalleryOptions => !Predicate.isString(value) && "items" in value;
+
+/**
  * Build a media gallery; Discord accepts one to ten items.
  */
-export const mediaGallery = (...items: AtLeastOne<MediaGalleryItemInput>): MediaGalleryComponent => ({
-  type: ComponentType.enums.MediaGallery,
-  items: Arr.map(items, toGalleryItem),
-});
+export function mediaGallery(options: MediaGalleryOptions): MediaGalleryComponent;
+export function mediaGallery(...items: AtLeastOne<MediaGalleryItemInput>): MediaGalleryComponent;
+export function mediaGallery(
+  first: MediaGalleryItemInput | MediaGalleryOptions,
+  ...rest: ReadonlyArray<MediaGalleryItemInput>
+): MediaGalleryComponent {
+  if (isMediaGalleryOptions(first)) {
+    if (first.items.length === 0 || first.items.length > MAX_MEDIA_GALLERY_ITEMS) {
+      throw new ComponentValidationError({
+        reason: `MediaGallery requires between 1 and ${MAX_MEDIA_GALLERY_ITEMS} items`,
+      });
+    }
+
+    const { items, ...options } = first;
+
+    return {
+      type: ComponentType.enums.MediaGallery,
+      items: Arr.map(items, toGalleryItem),
+      ...options,
+    };
+  }
+
+  const allItems: Array<MediaGalleryItemInput> = [first, ...rest];
+
+  if (allItems.length === 0 || allItems.length > MAX_MEDIA_GALLERY_ITEMS) {
+    throw new ComponentValidationError({
+      reason: `MediaGallery requires between 1 and ${MAX_MEDIA_GALLERY_ITEMS} items`,
+    });
+  }
+
+  return {
+    type: ComponentType.enums.MediaGallery,
+    items: Arr.map(allItems, toGalleryItem),
+  };
+}
 
 /**
  * Optional fields of {@link file}.
@@ -643,13 +1254,37 @@ export interface FileOptions {
 }
 
 /**
+ * Object options accepted by {@link file}.
+ */
+export interface FileObjectOptions extends FileOptions {
+  readonly file: MediaInput;
+}
+
+/**
  * Build a file component pointing at an `attachment://` URL.
  */
-export const file = (media: MediaInput, options?: FileOptions): FileComponent => ({
-  type: ComponentType.enums.File,
-  file: toMedia(media),
-  ...options,
-});
+export function file(options: FileObjectOptions): FileComponent;
+export function file(media: MediaInput, options?: FileOptions): FileComponent;
+export function file(
+  mediaOrOptions: MediaInput | FileObjectOptions,
+  options?: FileOptions,
+): FileComponent {
+  if (Predicate.isString(mediaOrOptions) || "url" in mediaOrOptions) {
+    return {
+      type: ComponentType.enums.File,
+      file: unfurledMedia(mediaOrOptions),
+      ...options,
+    };
+  }
+
+  const { file: resolvedFile, ...rest } = mediaOrOptions;
+
+  return {
+    type: ComponentType.enums.File,
+    file: unfurledMedia(resolvedFile),
+    ...rest,
+  };
+}
 
 /**
  * Optional fields of {@link separator}.
@@ -669,6 +1304,12 @@ export const separator = (options?: SeparatorOptions): SeparatorComponent => ({
 });
 
 /**
+ * Build a small-spacing separator.
+ */
+export const smallSeparator = (options?: Omit<SeparatorOptions, "spacing">): SeparatorComponent =>
+  separator({ ...options, spacing: SeparatorSpacing.enums.Small });
+
+/**
  * Build a large-spacing separator.
  */
 export const largeSeparator = (options?: Omit<SeparatorOptions, "spacing">): SeparatorComponent =>
@@ -684,16 +1325,54 @@ export interface ContainerOptions {
 }
 
 /**
+ * Object options accepted by {@link container}.
+ */
+export interface ContainerObjectOptions extends ContainerOptions {
+  readonly components: ReadonlyArray<ContainerChildComponent>;
+}
+
+const isContainerChildArray = (
+  value: ReadonlyArray<ContainerChildComponent> | ContainerObjectOptions,
+): value is ReadonlyArray<ContainerChildComponent> => Array.isArray(value);
+
+/**
  * Build a container grouping V2 components with an optional accent color.
  */
-export const container = (
+export function container(options: ContainerObjectOptions): ContainerComponent;
+export function container(
   components: ReadonlyArray<ContainerChildComponent>,
   options?: ContainerOptions,
-): ContainerComponent => ({
-  type: ComponentType.enums.Container,
-  components,
-  ...options,
-});
+): ContainerComponent;
+export function container(
+  componentsOrOptions: ReadonlyArray<ContainerChildComponent> | ContainerObjectOptions,
+  options?: ContainerOptions,
+): ContainerComponent {
+  const resolved: ContainerComponent = isContainerChildArray(componentsOrOptions)
+    ? {
+        type: ComponentType.enums.Container,
+        components: componentsOrOptions,
+        ...options,
+      }
+    : {
+        type: ComponentType.enums.Container,
+        ...componentsOrOptions,
+      };
+
+  const color = Option.fromUndefinedOr(resolved.accentColor).pipe(
+    Option.flatMap(Option.fromNullishOr),
+  );
+
+  if (
+    Option.isSome(color) &&
+    (!Number.isInteger(color.value) || color.value < 0 || color.value > MAX_ACCENT_COLOR)
+  ) {
+    throw new ComponentValidationError({
+      reason: `Container accentColor must be an integer between 0 and ${MAX_ACCENT_COLOR}`,
+    });
+  }
+
+  return resolved;
+}
 
 const setField =
   <K extends string, V>(key: K, value: V) =>
@@ -725,6 +1404,16 @@ export const withSpoiler = (value = true) => setField("spoiler", value);
 export const withAccentColor = (color: number | null) => setField("accentColor", color);
 
 /**
+ * Pipeable: return a copy of a separator with `divider` set.
+ */
+export const withDivider = (divider = true) => setField("divider", divider);
+
+/**
+ * Pipeable: return a copy of a separator with `spacing` set.
+ */
+export const withSpacing = (spacing: SeparatorSpacing) => setField("spacing", spacing);
+
+/**
  * Pipeable: return a copy of a select or text input with a placeholder.
  */
 export const withPlaceholder = (placeholder: string) => setField("placeholder", placeholder);
@@ -740,7 +1429,166 @@ export const withMinValues = (minValues: number) => setField("minValues", minVal
 export const withMaxValues = (maxValues: number) => setField("maxValues", maxValues);
 
 /**
+ * Pipeable: return a new `ActionRowComponent` with additional child components appended.
+ */
+export const addRowComponents =
+  (...children: ReadonlyArray<ActionRowChildComponent>) =>
+  (row: ActionRowComponent): ActionRowComponent => {
+    const next = [...row.components, ...children];
+
+    unwrapValidation(validateActionRowChildren(next));
+
+    return { ...row, components: next };
+  };
+
+/**
+ * Pipeable: return a new `ContainerComponent` with additional child components appended.
+ */
+export const addContainerComponents =
+  (...children: ReadonlyArray<ContainerChildComponent>) =>
+  (parent: ContainerComponent): ContainerComponent => ({
+    ...parent,
+    components: [...parent.components, ...children],
+  });
+
+/**
+ * Pipeable: return a new `SectionComponent` with additional text display blocks appended.
+ */
+export const addSectionTexts =
+  (...texts: ReadonlyArray<SectionText>) =>
+  (parent: SectionComponent): SectionComponent => {
+    const next = [...parent.components, ...Arr.map(texts, toTextDisplay)];
+
+    if (next.length === 0 || next.length > MAX_SECTION_TEXTS) {
+      throw new ComponentValidationError({
+        reason: `Section requires between 1 and ${MAX_SECTION_TEXTS} text display components`,
+      });
+    }
+
+    return { ...parent, components: next };
+  };
+
+/**
+ * Pipeable: return a new `MediaGalleryComponent` with additional items appended.
+ */
+export const addMediaItems =
+  (...items: ReadonlyArray<MediaGalleryItemInput>) =>
+  (gallery: MediaGalleryComponent): MediaGalleryComponent => {
+    const next = [...gallery.items, ...Arr.map(items, toGalleryItem)];
+
+    if (next.length === 0 || next.length > MAX_MEDIA_GALLERY_ITEMS) {
+      throw new ComponentValidationError({
+        reason: `MediaGallery requires between 1 and ${MAX_MEDIA_GALLERY_ITEMS} items`,
+      });
+    }
+
+    return { ...gallery, items: next };
+  };
+
+/**
+ * Pipeable: return a new `StringSelectComponent` with additional options appended.
+ */
+export const addSelectOptions =
+  (...options: ReadonlyArray<SelectOption>) =>
+  (select: StringSelectComponent): StringSelectComponent => {
+    const next = [...select.options, ...options];
+
+    if (next.length > MAX_SELECT_OPTIONS) {
+      throw new ComponentValidationError({
+        reason: `String select may have at most ${MAX_SELECT_OPTIONS} options`,
+      });
+    }
+
+    return { ...select, options: next };
+  };
+
+/**
+ * Validate and materialize a message component via round-trip schema encode/decode.
+ */
+export const build = (component: MessageComponent): MessageComponent =>
+  unwrapValidation(validateMessageComponent(component));
+
+/**
+ * Validate and materialize a modal component via round-trip schema encode/decode.
+ */
+export const buildModalComponent = (component: ModalComponent): ModalComponent =>
+  unwrapValidation(validateModalComponent(component));
+
+/**
  * Narrow helper: the optional description of a thumbnail or gallery item.
  */
 export const descriptionOf = (item: ThumbnailComponent | MediaGalleryItem): Option.Option<string> =>
   Option.flatMap(Option.fromUndefinedOr(item.description), Option.fromNullishOr);
+
+/**
+ * Namespace grouping all V1 and V2 component constructors and immutable helpers.
+ */
+export const Components = {
+  actionRow,
+  actionRowOf,
+  button,
+  primaryButton,
+  secondaryButton,
+  successButton,
+  dangerButton,
+  linkButton,
+  premiumButton,
+  componentEmoji,
+  unicodeComponentEmoji,
+  customComponentEmoji,
+  selectOption,
+  selectDefaultValue,
+  userDefaultValue,
+  roleDefaultValue,
+  channelDefaultValue,
+  stringSelect,
+  userSelect,
+  roleSelect,
+  mentionableSelect,
+  channelSelect,
+  textInput,
+  shortTextInput,
+  paragraphTextInput,
+  fileUpload,
+  radioOption,
+  radioGroupOption,
+  radioGroup,
+  checkboxOption,
+  checkboxGroupOption,
+  checkboxGroup,
+  checkbox,
+  label,
+  unfurledMedia,
+  attachmentMedia,
+  textDisplay,
+  thumbnail,
+  section,
+  mediaGalleryItem,
+  mediaGallery,
+  file,
+  separator,
+  smallSeparator,
+  largeSeparator,
+  container,
+  withId,
+  withDisabled,
+  withRequired,
+  withSpoiler,
+  withAccentColor,
+  withDivider,
+  withSpacing,
+  withPlaceholder,
+  withMinValues,
+  withMaxValues,
+  addRowComponents,
+  addContainerComponents,
+  addSectionTexts,
+  addMediaItems,
+  addSelectOptions,
+  descriptionOf,
+  validateMessageComponent,
+  validateModalComponent,
+  validateMessageComponents,
+  build,
+  buildModalComponent,
+} as const;

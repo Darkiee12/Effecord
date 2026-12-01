@@ -11,6 +11,7 @@
     "./model": "./src/model/index.ts",
     "./model/snowflake": "./src/model/snowflake.ts",
     "./model/*": "./src/model/*/index.ts",
+    "./builders": "./src/builders/index.ts",
     "./interactions": "./src/interactions/index.ts",
     "./util": "./src/util/index.ts"
   },
@@ -26,13 +27,13 @@
     "validate": "bun run check && bun test"
   },
   "dependencies": {
-    "effect": "^4.1.2"
+    "effect": "^4.1.7"
   },
   "devDependencies": {
     "@effect/tsgo": "0.67.4",
     "@oxlint/plugins": "1.91.0",
     "@types/bun": "latest",
-    "oxfmt": "0.78.0",
+    "oxfmt": "0.81.0",
     "oxlint": "1.91.0",
     "oxlint-tsgolint": "7.0.2006",
     "typescript": "7.0.2"
