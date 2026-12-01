@@ -1,10 +1,11 @@
 ---
 phase: 2
-title: "Typed Subcommands and Context Menu Builders"
-status: pending
+title: Typed Subcommands and Context Menu Builders
+status: completed
 priority: P1
-effort: "3h"
-dependencies: [1]
+effort: 3h
+dependencies:
+  - 1
 ---
 
 # Phase 2: Typed Subcommands and Context Menu Builders

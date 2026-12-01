@@ -1,9 +1,9 @@
 ---
 phase: 4
-title: "Shard Observability and Gateway Commands"
-status: pending
+title: Shard Observability and Gateway Commands
+status: completed
 priority: P1
-effort: "3h"
+effort: 3h
 dependencies: []
 ---
 

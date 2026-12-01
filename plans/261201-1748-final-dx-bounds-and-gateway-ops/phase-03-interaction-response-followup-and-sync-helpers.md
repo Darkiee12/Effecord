@@ -1,9 +1,9 @@
 ---
 phase: 3
-title: "Interaction Response Followup and Sync Helpers"
-status: pending
+title: Interaction Response Followup and Sync Helpers
+status: completed
 priority: P1
-effort: "2.5h"
+effort: 2.5h
 dependencies: []
 ---
 

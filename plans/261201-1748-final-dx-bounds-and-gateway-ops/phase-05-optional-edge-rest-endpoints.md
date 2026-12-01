@@ -1,9 +1,9 @@
 ---
 phase: 5
-title: "Optional Edge REST Endpoints"
-status: pending
+title: Optional Edge REST Endpoints
+status: completed
 priority: P3
-effort: "2h"
+effort: 2h
 dependencies: []
 ---
 

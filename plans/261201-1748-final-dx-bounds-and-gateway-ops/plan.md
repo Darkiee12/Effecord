@@ -6,9 +6,9 @@ description: >-
   context menus, pure Effect interaction reply/followup/sync helpers, shard
   latency/lifecycle/presence/voice controls, optional edge REST endpoints, and
   updated README/examples.
-status: pending
+status: completed
 priority: P1
-branch: "feature/initial-discord-api"
+branch: feature/initial-discord-api
 tags:
   - builders
   - type-level
@@ -40,14 +40,14 @@ Close Effecord's remaining non-voice parity gaps against DFX, Serenity (`next`),
 
 ## Phases
 
-| Phase | Name                                                                                                             | Status  |
-| ----- | ---------------------------------------------------------------------------------------------------------------- | ------- |
-| 1     | [Compile-Time Builder Bounds](./phase-01-compile-time-builder-bounds.md)                                         | Pending |
-| 2     | [Typed Subcommands and Context Menu Builders](./phase-02-typed-subcommands-and-context-menu-builders.md)         | Pending |
-| 3     | [Interaction Response Followup and Sync Helpers](./phase-03-interaction-response-followup-and-sync-helpers.md)   | Pending |
-| 4     | [Shard Observability and Gateway Commands](./phase-04-shard-observability-and-gateway-commands.md)               | Pending |
-| 5     | [Optional Edge REST Endpoints](./phase-05-optional-edge-rest-endpoints.md)                                       | Pending |
-| 6     | [Integration Wiring Docs Examples and Validation](./phase-06-integration-wiring-docs-examples-and-validation.md) | Pending |
+| Phase | Name                                                                                                             | Status    |
+| ----- | ---------------------------------------------------------------------------------------------------------------- | --------- |
+| 1     | [Compile-Time Builder Bounds](./phase-01-compile-time-builder-bounds.md)                                         | Completed |
+| 2     | [Typed Subcommands and Context Menu Builders](./phase-02-typed-subcommands-and-context-menu-builders.md)         | Completed |
+| 3     | [Interaction Response Followup and Sync Helpers](./phase-03-interaction-response-followup-and-sync-helpers.md)   | Completed |
+| 4     | [Shard Observability and Gateway Commands](./phase-04-shard-observability-and-gateway-commands.md)               | Completed |
+| 5     | [Optional Edge REST Endpoints](./phase-05-optional-edge-rest-endpoints.md)                                       | Completed |
+| 6     | [Integration Wiring Docs Examples and Validation](./phase-06-integration-wiring-docs-examples-and-validation.md) | Completed |
 
 ## Parallelism & Swarm Ownership Map
 

@@ -1,10 +1,14 @@
 ---
 phase: 6
-title: "Integration Wiring Docs Examples and Validation"
-status: pending
+title: Integration Wiring Docs Examples and Validation
+status: completed
 priority: P1
-effort: "2h"
-dependencies: [1, 2, 3, 4]
+effort: 2h
+dependencies:
+  - 1
+  - 2
+  - 3
+  - 4
 ---
 
 # Phase 6: Integration Wiring, Docs, Examples, and Validation

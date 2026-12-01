@@ -1,63 +1,91 @@
 # effecord
 
-Effecord is an Effect v4 client for the Discord bot API. It provides a typed REST client,
-scoped Gateway connections, and an optional cache maintained by Gateway events.
+Effecord is an Effect v4 client for the Discord API v10. It provides a schema-validated, rate-limit-aware REST client, compressed multi-shard Gateway connections, compile-time bounded message/component/modal builders, typed slash & context-menu interactions (Gateway and HTTP Web Fetch), a tiered event-driven cache, and Effect Stream pagination helpers.
 
 **Work in progress.** The public API is subject to change.
 
-## Run the examples
+## Compose with `DiscordClient`
 
-Install dependencies with `bun install`, then set `DISCORD_TOKEN` in your environment to a Discord
-bot token. `DiscordConfig.fromEnv()` loads the token as an Effect `Redacted` value.
-
-- Run `bun run examples/get-current-user.ts` to verify the authenticated user. Pass a channel ID
-  as the first argument to send a greeting to that channel. [REST example](./examples/get-current-user.ts)
-- Run `bun run examples/ping-bot.ts` to reply to `!ping` in a guild channel. The bot needs permission
-  to send messages and the privileged Message Content intent enabled in the Discord Developer Portal.
-  [Gateway and cache example](./examples/ping-bot.ts), [Discord Gateway intents](https://docs.discord.com/developers/events/gateway#gateway-intents)
-
-## Compose the services
-
-Use `DiscordRest.layerConfig` on its own for REST operations. Endpoints are grouped under
-`gateway`, `users`, `channels`, `guilds`, and `messages` — pass uploads as `files` to
-`rest.messages.create` and an optional audit log `reason` to `rest.messages.delete`.
+Use `DiscordClient` to wire `DiscordConfig`, `DiscordRest`, `DiscordGateway`, and optional `DiscordCache` in a single reusable Effect `Layer`:
 
 ```ts
-import {
-  DiscordCache,
-  DiscordConfig,
-  DiscordGateway,
-  DiscordRest,
-  makeGatewayIntents,
-} from "effecord";
+import { DiscordClient, DiscordGateway, DiscordRest, makeGatewayIntents } from "effecord";
 import { Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 
-const config = DiscordConfig.fromEnv({
+const live = DiscordClient.fromEnvWithCache({
   intents: makeGatewayIntents("Guilds", "GuildMessages", "MessageContent"),
-});
-const gateway = DiscordGateway.layer.pipe(Layer.provideMerge(DiscordRest.layerConfig));
-const stack = DiscordCache.layer({ maxMessagesPerChannel: 25 }).pipe(Layer.provideMerge(gateway));
-const live = stack.pipe(Layer.provide(Layer.merge(config, FetchHttpClient.layer)));
+  compression: "zlib-stream",
+  cache: {
+    defaultGuild: {
+      messages: { maxEntries: 50, ttl: "10 minutes" },
+      presences: false,
+    },
+  },
+}).pipe(Layer.provide(FetchHttpClient.layer));
 ```
 
-Use `gateway` in place of `stack` when your program only needs REST and Gateway.
-Provide `live` to your program with `Effect.provide`. When the scope closes, it releases
-the sockets, shard fibers, and cache subscription. The ping bot closes its scope on `SIGINT` or
-`SIGTERM`.
+Available `DiscordClient` constructors:
 
-## Gateway and cache behavior
+- `DiscordClient.layer(options)` / `DiscordClient.fromEnv(options)` — `DiscordConfig` + `DiscordRest` + `DiscordGateway`
+- `DiscordClient.layerWithCache(options)` / `DiscordClient.fromEnvWithCache(options)` — adds `DiscordCache`
+- `DiscordClient.layerWithDependencies(options)` / `DiscordClient.layerWithCacheAndDependencies(options)` — accepts custom `GatewayTransport`, `ShardStateStore`, and `HttpClient` layers for testing or custom runtimes
 
-- The Gateway uses JSON frames and the shard count recommended by Discord. Use a half-open
-  `shardRange: { start, end }` to run a subset of shards and set `shardCount` to override the total.
-  The service starts shard groups in order and coordinates Identify pacing and session allowances within its process.
-  Coordinate Identify across processes when splitting one bot across multiple shard ranges.
-- Use `fromEvent("MessageCreate")` or `handleEvent("MessageCreate", handler)` for typed dispatches.
-  `awaitFailure` exposes fatal shard errors. Event handlers receive live events from the time they
-  subscribe. Slow subscriptions drop the oldest unread events. The indexed `dispatches` stream
-  includes the shard ID and replays up to 1,024 dispatches for cache initialization and gap detection.
-- `DiscordCache.layer()` opts in to the memory cache. Message and presence caching are off by
-  default. Configure `maxMessagesPerChannel` for bounded message storage, `cachePresences` for
-  presences, or `ttlMillis` for expiration. The cache clears its state when it detects a dispatch
-  gap, then applies events as they arrive. Use `cache.readThrough` for guild, channel, and user
-  lookups backed by REST, or supply custom drivers with `DiscordCache.layerWithDrivers()`.
+Use `DiscordRest.layerConfig` (or `DiscordRest.layer(token)`) standalone for REST-only workloads.
+
+## REST API (`effecord/rest`)
+
+`DiscordRest` exposes **21 typed endpoint groups** backed by Effect `Schema` request/response validation, automatic `multipart/form-data` attachment uploads (`files`), per-bucket rate-limit coordination, and `X-Audit-Log-Reason` support:
+
+- `gateway`, `users`, `channels`, `guilds`, `members`, `bans`, `roles`, `messages`, `interactions`, `commands`, `webhooks`, `emojis`, `stickers`, `invites`, `automod`, `scheduledEvents`, `stageInstances`, `soundboard`, `entitlements`, `application`, `voice`
+- Includes edge endpoints for guild templates (`guilds.getTemplate`, `createFromTemplate`, `listTemplates`, `createTemplate`, `syncTemplate`, `editTemplate`, `deleteTemplate`), voice states (`guilds.getCurrentVoiceState`, `editCurrentVoiceState`, `getUserVoiceState`, `editUserVoiceState`), SKU subscriptions (`entitlements.listSubscriptions`, `getSubscription`), and application role connection metadata (`application.getRoleConnectionMetadata`, `updateRoleConnectionMetadata`).
+
+## Builders (`effecord/builders`)
+
+All builders are immutable and enforce Discord structural limits at compile time on static tuples and color literals, while providing `Result`-returning dynamic constructors (`*Of`, `buildResult`, `buildEffect`):
+
+- `EmbedBuilder` — compile-time 25-field cap and `0..0xffffff` / `#RRGGBB` color literal checks
+- `Components` — V1 (`actionRow`, `primaryButton` / `secondaryButton` / `successButton` / `dangerButton` / `linkButton` / `premiumButton`, `stringSelect`, `userSelect`, `roleSelect`, `mentionableSelect`, `channelSelect`) and V2 (`section`, `textDisplay`, `thumbnail`, `mediaGallery`, `file`, `smallSeparator` / `largeSeparator`, `container`, `label`, `radioGroup`, `checkboxGroup`, `fileUpload`), with tuple bounds (`1..5` row buttons, `1..3` section texts, `1..10` gallery items, `1..25` select options, `2..10` radio options, `1..10` checkbox options, `0..10` file types, no mixing selects and buttons) plus `*Of` dynamic `Result` variants (`actionRowOf`, `sectionOf`, `mediaGalleryOf`, `stringSelectOf`, `radioGroupOf`, `checkboxGroupOf`, `fileUploadOf`, `containerOf`, `addRowComponentsOf`, `addSectionTextsOf`, `addMediaItemsOf`, `addSelectOptionsOf`)
+- `ModalBuilder` — compile-time `1..5` component bounds (`textDisplay`, `label`, `textInput`, `actionRow`, `addComponents`) and non-empty `.build()` / `.toResponse()` / `.toResponseResult()` / `.toResponseEffect()`
+
+## Interactions (`effecord/interactions`)
+
+- **Command builders**:
+  - `SlashCommand.guild` / `.dm` / `.global` with typed leaf options (`.string`, `.integer`, `.number`, `.boolean`, `.user`, `.channel`, `.role`, `.mentionable`, `.attachment`) or typed subcommands via `SlashSubcommand` and `SlashSubcommandGroup` (leaf options and subcommands are mutually exclusive at compile time)
+  - `UserCommand` and `MessageCommand` context menu builders (guild / DM / global) with resolved target payloads
+- **Responses & Followups**:
+  - `InteractionResponse` (`reply`, `ephemeral`, `defer`, `deferUpdate`, `update`, `autocomplete`, `modal`) accepting string shorthands, `EmbedBuilder`, V1/V2 `Components`, and `ModalBuilder`
+  - `InteractionFollowup.for(ctxOrInteraction)` (`getOriginal`, `editOriginal`, `deleteOriginal`, `send`, `get`, `edit`, `delete`) backed by `DiscordRest` with `Redacted` interaction tokens
+- **Routing, Sync & Adapters**:
+  - `InteractionRouter.make({ commands, components, modals, autocompletes, onError })` with `router.handleGateway`, `router.dispatch`, `router.syncGlobal`, `router.syncGuild`
+  - `diffApplicationCommands`, `syncGlobalIfChanged`, and `syncGuildIfChanged` to skip `bulkOverwrite*` calls when command definitions match Discord's normalized state
+  - `createInteractionHttpHandler` + `toWebFetchHandler` for zero-Node Ed25519 HTTP Interactions (works directly with `Bun.serve` or Workers)
+  - `collectInteractions`, `collectMessages`, `awaitInteraction`, `awaitMessage` for Gateway-backed collectors
+
+## Gateway & Cache (`effecord/gateway`, `effecord/cache`)
+
+- **Transport & Sharding**: supports `compression`: `"zlib-stream"` (default), `"zstd-stream"`, or `"none"`, automatic `shardCount` discovery or `shardRange: { start, end }` subsets, `presence`, `largeThreshold`, `onDecodeError`, and coordinated Identify pacing.
+- **Streams & Commands**:
+  - `events`, `fromEvent("MessageCreate")`, `handleEvent("MessageCreate", handler)`, indexed `dispatches`, and `awaitFailure`
+  - `chunkGuild(...)` for `RequestGuildMembers` + `GuildMembersChunk` assembly
+  - Shard observability and operations: `shardStatus(shardId)`, `shardStatuses`, `shardChanges(shardId)` (`ShardStatus`, `ShardSnapshot` with heartbeat RTT latency), `restartShard(shardId, { resume })`, `setPresence(presence, shardId?)`, and `updateVoiceState(...)`
+- **Tiered Cache (`DiscordCache`)**:
+  - Per-guild retention and limits (`defaultGuild`, `guildOverrides`, `resolveGuildPolicy`, `dmMessages`, `users`), runtime policy updates (`setGuildPolicy`, `resetGuildPolicy`, `getGuildPolicy`), gap-detection clearing, `readThrough` coalesced REST lookups, and custom `DiscordCacheDrivers` via `DiscordCache.layerWithDrivers()`.
+
+## Utilities (`effecord/util`)
+
+- `paginateChannelMessages`, `paginateGuildMembers`, `paginateGuildBans`, `paginateAuditLog`, `paginateReactions`, `paginateArchivedThreads` (`Stream`-based cursor pagination backed by `DiscordRest`)
+- `computeBasePermissions`, `computeOverwrites`, `computeChannelPermissions`, `ALL_PERMISSIONS`, `NONE_PERMISSIONS`
+- `format` (`userMention`, `channelMention`, `roleMention`, `commandMention`, `customEmoji`, `timestamp`, `escapeMarkdown`, `codeBlock`, `inlineCode`, `spoiler`, `quote`, `hyperlink`)
+- `cdn` (`userAvatarUrl`, `defaultUserAvatarUrl`, `memberAvatarUrl`, `guildIconUrl`, `guildBannerUrl`, `guildSplashUrl`, `roleIconUrl`, `customEmojiUrl`, `stickerUrl`, `soundboardSoundUrl`)
+- `BitSet`, `Num`
+
+## Examples
+
+Install dependencies with `bun install`, then set `DISCORD_TOKEN` (and `DISCORD_PUBLIC_KEY` for HTTP webhooks) in your environment:
+
+- `bun run examples/get-current-user.ts` — verify REST auth and optionally send a message to a channel ID. [get-current-user.ts](./examples/get-current-user.ts)
+- `bun run examples/ping-bot.ts` — Gateway + cache `!ping` responder (requires Message Content intent). [ping-bot.ts](./examples/ping-bot.ts)
+- `bun run examples/slash-bot.ts` — Gateway bot with `SlashCommand` subcommands/groups, `UserCommand`, `EmbedBuilder`, V2 `Components`, `ModalBuilder`, `InteractionFollowup`, `syncGlobalIfChanged` / `syncGuildIfChanged`, and shard RTT telemetry. [slash-bot.ts](./examples/slash-bot.ts)
+- `bun run examples/http-webhook.ts` — `Bun.serve` + `toWebFetchHandler` Ed25519 HTTP Interactions server. [http-webhook.ts](./examples/http-webhook.ts)
+- `bun run examples/live-smoke.ts` — `DISCORD_TOKEN`-gated opt-in smoke check exercising REST `users.getCurrent` + compressed Gateway `Ready` + shard latency (no-ops cleanly when `DISCORD_TOKEN` is unset). [live-smoke.ts](./examples/live-smoke.ts)

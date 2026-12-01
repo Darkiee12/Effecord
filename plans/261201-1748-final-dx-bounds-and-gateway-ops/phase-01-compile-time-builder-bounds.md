@@ -1,9 +1,9 @@
 ---
 phase: 1
-title: "Compile-Time Builder Bounds"
-status: pending
+title: Compile-Time Builder Bounds
+status: completed
 priority: P1
-effort: "3h"
+effort: 3h
 dependencies: []
 ---
 
