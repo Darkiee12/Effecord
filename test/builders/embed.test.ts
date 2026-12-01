@@ -232,10 +232,27 @@ describe("EmbedBuilder", () => {
 
     expect(() => totalOverflow.build()).toThrow(EmbedValidationError);
 
-    expect(() => EmbedBuilder.empty().color(-1).build()).toThrow(EmbedValidationError);
-    expect(() => EmbedBuilder.empty().color(0x1_000_000).build()).toThrow(EmbedValidationError);
-    expect(() => EmbedBuilder.empty().color(12.5).build()).toThrow(EmbedValidationError);
-    expect(() => EmbedBuilder.empty().color("#GGGGGG").build()).toThrow(EmbedValidationError);
+    const dynamicNegativeColor: number = -1;
+    const dynamicOverflowColor: number = 0x1_000_000;
+    const dynamicFloatColor: number = 12.5;
+    const dynamicBadHexColor: `#${string}` = "#GGGGGG";
+
+    expect(() => EmbedBuilder.empty().color(dynamicNegativeColor).build()).toThrow(
+      EmbedValidationError,
+    );
+    expect(() => EmbedBuilder.empty().color(dynamicOverflowColor).build()).toThrow(
+      EmbedValidationError,
+    );
+    expect(() => EmbedBuilder.empty().color(dynamicFloatColor).build()).toThrow(
+      EmbedValidationError,
+    );
+    expect(() => EmbedBuilder.empty().color(dynamicBadHexColor).build()).toThrow(
+      EmbedValidationError,
+    );
+    expect(Result.isFailure(EmbedBuilder.empty().color(dynamicOverflowColor).buildResult())).toBe(
+      true,
+    );
+    expect(Result.isFailure(EmbedBuilder.empty().fields(tooManyFields).buildResult())).toBe(true);
 
     expect(() => EmbedBuilder.empty().timestamp("not-a-timestamp").build()).toThrow(
       EmbedValidationError,
@@ -246,5 +263,108 @@ describe("EmbedBuilder", () => {
     expect(() => EmbedBuilder.empty().timestamp(new Date(Number.NaN)).build()).toThrow(
       EmbedValidationError,
     );
+  });
+
+  test("enforces compile-time 25-field cap and 24-bit / hex color literal bounds", () => {
+    const f: EmbedField = { name: "N", value: "V" };
+
+    const embed25 = EmbedBuilder.empty().fields(
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+      f,
+    );
+
+    expect(embed25.color(0).build().color).toBe(0);
+    expect(embed25.color(0xffffff).build().color).toBe(0xffffff);
+    expect(embed25.color("#00FF88").build().color).toBe(0x00ff88);
+    expect(embed25.clearFields().field("Reset", "OK").build().fields).toHaveLength(1);
+
+    const rejectInvalidEmbeds = () => {
+      // @ts-expect-error - 26th field via .field rejected
+      embed25.field("26", "V");
+      // @ts-expect-error - 26th field via .fields rejected
+      embed25.fields(f);
+      // @ts-expect-error - 26 fields in one .fields tuple rejected
+      EmbedBuilder.empty().fields([
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+        f,
+      ]);
+      // @ts-expect-error - 26 fields in EmbedBuilder.make rejected
+      EmbedBuilder.make({
+        fields: [f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f],
+      });
+
+      embed25.pipe(
+        // @ts-expect-error - 26th field inside pipe rejected
+        EmbedBuilder.field("26", "V"),
+      );
+
+      // @ts-expect-error - negative color literal rejected
+      EmbedBuilder.empty().color(-1);
+      // @ts-expect-error - > 0xffffff color literal rejected
+      EmbedBuilder.empty().color(0x1_000_000);
+      // @ts-expect-error - float color literal rejected
+      EmbedBuilder.empty().color(12.5);
+      // @ts-expect-error - invalid hex color literal #zzzzzz rejected
+      EmbedBuilder.empty().color("#zzzzzz");
+      // @ts-expect-error - invalid hex color literal #GGGGGG rejected
+      EmbedBuilder.empty().color("#GGGGGG");
+      // @ts-expect-error - short hex literal rejected
+      EmbedBuilder.empty().color("#12345");
+      // @ts-expect-error - long hex literal rejected
+      EmbedBuilder.empty().color("#1234567");
+      // @ts-expect-error - invalid hex color on pipeable EmbedBuilder.color rejected
+      EmbedBuilder.color("#zzzzzz");
+      // @ts-expect-error - > 0xffffff color on EmbedBuilder.make rejected
+      EmbedBuilder.make({ color: 0x1_000_000 });
+    };
+
+    void rejectInvalidEmbeds;
   });
 });

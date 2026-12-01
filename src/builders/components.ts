@@ -49,12 +49,27 @@ import {
 import type { RoleId } from "@/model/role";
 import type * as Snowflake from "@/model/snowflake";
 import type { SkuId, UserId } from "@/model/user";
+import type {
+  AssertAppendLength,
+  AssertTupleLength,
+  AssertTupleLengthBrand,
+  BoundedItemsBrand,
+  BoundsErrorBrand,
+  ExceedsMax,
+  TupleBoundsError,
+  ValidAccentColor,
+} from "./bounds";
 
 const MAX_ACCENT_COLOR = 0xffffff;
 const MAX_ACTION_ROW_BUTTONS = 5;
 const MAX_SECTION_TEXTS = 3;
 const MAX_MEDIA_GALLERY_ITEMS = 10;
 const MAX_SELECT_OPTIONS = 25;
+const MIN_RADIO_OPTIONS = 2;
+const MAX_RADIO_OPTIONS = 10;
+const MIN_CHECKBOX_OPTIONS = 1;
+const MAX_CHECKBOX_OPTIONS = 10;
+const MAX_FILE_UPLOAD_TYPES = 10;
 
 /**
  * Failure produced when a component tree violates a Discord component constraint.
@@ -126,6 +141,92 @@ const isSelectComponent = (component: ActionRowChildComponent): boolean =>
   component.type === ComponentType.enums.MentionableSelect ||
   component.type === ComponentType.enums.ChannelSelect;
 
+const validateCountRange = (
+  length: number,
+  min: number,
+  max: number,
+  reason: string,
+): Result.Result<void, ComponentValidationError> =>
+  length < min || length > max
+    ? Result.fail(new ComponentValidationError({ reason }))
+    : Result.void;
+
+const validateStringSelectOptions = (
+  options: ReadonlyArray<SelectOption>,
+): Result.Result<void, ComponentValidationError> =>
+  validateCountRange(
+    options.length,
+    1,
+    MAX_SELECT_OPTIONS,
+    `String select requires between 1 and ${MAX_SELECT_OPTIONS} options`,
+  );
+
+const validateRadioGroupOptions = (
+  options: ReadonlyArray<RadioGroupOption>,
+): Result.Result<void, ComponentValidationError> =>
+  validateCountRange(
+    options.length,
+    MIN_RADIO_OPTIONS,
+    MAX_RADIO_OPTIONS,
+    `RadioGroup requires between ${MIN_RADIO_OPTIONS} and ${MAX_RADIO_OPTIONS} options`,
+  );
+
+const validateCheckboxGroupOptions = (
+  options: ReadonlyArray<CheckboxGroupOption>,
+): Result.Result<void, ComponentValidationError> =>
+  validateCountRange(
+    options.length,
+    MIN_CHECKBOX_OPTIONS,
+    MAX_CHECKBOX_OPTIONS,
+    `CheckboxGroup requires between ${MIN_CHECKBOX_OPTIONS} and ${MAX_CHECKBOX_OPTIONS} options`,
+  );
+
+const validateFileUploadTypes = (
+  fileTypes?: ReadonlyArray<string>,
+): Result.Result<void, ComponentValidationError> =>
+  Option.exists(Option.fromUndefinedOr(fileTypes), (types) => types.length > MAX_FILE_UPLOAD_TYPES)
+    ? Result.fail(
+        new ComponentValidationError({
+          reason: `FileUpload may specify at most ${MAX_FILE_UPLOAD_TYPES} fileTypes`,
+        }),
+      )
+    : Result.void;
+
+const validateSectionTexts = (length: number): Result.Result<void, ComponentValidationError> =>
+  validateCountRange(
+    length,
+    1,
+    MAX_SECTION_TEXTS,
+    `Section requires between 1 and ${MAX_SECTION_TEXTS} text display components`,
+  );
+
+const validateMediaGalleryItems = (length: number): Result.Result<void, ComponentValidationError> =>
+  validateCountRange(
+    length,
+    1,
+    MAX_MEDIA_GALLERY_ITEMS,
+    `MediaGallery requires between 1 and ${MAX_MEDIA_GALLERY_ITEMS} items`,
+  );
+
+const validateAccentColor = (
+  accentColor?: number | null,
+): Result.Result<void, ComponentValidationError> => {
+  const color = Option.fromUndefinedOr(accentColor).pipe(Option.flatMap(Option.fromNullishOr));
+
+  if (
+    Option.isSome(color) &&
+    (!Number.isInteger(color.value) || color.value < 0 || color.value > MAX_ACCENT_COLOR)
+  ) {
+    return Result.fail(
+      new ComponentValidationError({
+        reason: `Container accentColor must be an integer between 0 and ${MAX_ACCENT_COLOR}`,
+      }),
+    );
+  }
+
+  return Result.void;
+};
+
 const validateActionRowChildren = (
   components: ReadonlyArray<ActionRowChildComponent>,
 ): Result.Result<void, ComponentValidationError> => {
@@ -171,19 +272,10 @@ export const validateMessageComponent = (
   }
 
   if (component.type === ComponentType.enums.Container) {
-    const color = Option.fromUndefinedOr(component.accentColor).pipe(
-      Option.flatMap(Option.fromNullishOr),
-    );
+    const colorCheck = validateAccentColor(component.accentColor);
 
-    if (
-      Option.isSome(color) &&
-      (!Number.isInteger(color.value) || color.value < 0 || color.value > MAX_ACCENT_COLOR)
-    ) {
-      return Result.fail(
-        new ComponentValidationError({
-          reason: `Container accentColor must be an integer between 0 and ${MAX_ACCENT_COLOR}`,
-        }),
-      );
+    if (Result.isFailure(colorCheck)) {
+      return Result.fail(colorCheck.failure);
     }
   }
 
@@ -513,11 +605,29 @@ export interface SelectOptions {
 }
 
 /**
- * Options for {@link stringSelect}.
+ * Length-preserving {@link StringSelectComponent} subtype returned by bounded select constructors.
+ */
+export interface BoundedStringSelect<
+  Options extends ReadonlyArray<SelectOption> = ReadonlyArray<SelectOption>,
+>
+  extends StringSelectComponent, BoundedItemsBrand<Options> {}
+
+/**
+ * Options for {@link stringSelectOf} and dynamic string selects.
  */
 export interface StringSelectOptions extends SelectOptions {
   readonly customId: string;
   readonly options: ReadonlyArray<SelectOption>;
+}
+
+/**
+ * Compile-time bounded options for {@link stringSelect}.
+ */
+export interface BoundedStringSelectOptions<
+  Options extends ReadonlyArray<SelectOption>,
+> extends SelectOptions {
+  readonly customId: string;
+  readonly options: Options;
 }
 
 /**
@@ -536,20 +646,30 @@ export interface ChannelSelectOptions extends EntitySelectOptions {
 }
 
 /**
- * Build a string select menu with up to 25 options.
+ * Build a string select menu from a dynamically sized option array.
  */
-export const stringSelect = (options: StringSelectOptions): StringSelectComponent => {
-  if (options.options.length > MAX_SELECT_OPTIONS) {
-    throw new ComponentValidationError({
-      reason: `String select may have at most ${MAX_SELECT_OPTIONS} options`,
-    });
-  }
-
-  return {
+export const stringSelectOf = (
+  options: StringSelectOptions,
+): Result.Result<StringSelectComponent, ComponentValidationError> =>
+  Result.map(validateStringSelectOptions(options.options), () => ({
     type: ComponentType.enums.StringSelect,
     ...options,
-  };
-};
+  }));
+
+/**
+ * Build a string select menu with 1 to 25 options (enforced at compile time).
+ */
+export const stringSelect = <const Options extends ReadonlyArray<SelectOption>>(
+  options: BoundedStringSelectOptions<Options> &
+    AssertTupleLengthBrand<
+      SelectOption,
+      Options,
+      1,
+      25,
+      "stringSelect",
+      BoundedStringSelectOptions<Options>
+    >,
+): BoundedStringSelect<Options> => unwrapValidation(stringSelectOf(options));
 
 /**
  * Build a user select menu.
@@ -584,10 +704,63 @@ export const channelSelect = (options: ChannelSelectOptions): ChannelSelectCompo
 });
 
 /**
- * Options accepted by {@link actionRow}.
+ * Length-preserving {@link ActionRowComponent} subtype returned by bounded row constructors.
+ */
+export interface BoundedActionRow<
+  Items extends ReadonlyArray<ActionRowChildComponent> = ReadonlyArray<ActionRowChildComponent>,
+>
+  extends ActionRowComponent, BoundedItemsBrand<Items> {}
+
+/**
+ * Options accepted by {@link actionRowOf} and dynamic action rows.
  */
 export interface ActionRowOptions {
   readonly components: ReadonlyArray<ActionRowChildComponent>;
+  readonly id?: number;
+}
+
+type AssertActionRowButtons<Buttons extends ReadonlyArray<ButtonComponent>> = AssertTupleLength<
+  ButtonComponent,
+  Buttons,
+  1,
+  5,
+  "actionRow",
+  "actionRowOf"
+>;
+
+type AssertActionRowChildren<Items extends ReadonlyArray<ActionRowChildComponent>> =
+  number extends Items["length"]
+    ? TupleBoundsError<"Dynamic arrays are not statically bounded for actionRow; use actionRowOf for runtime validation">
+    : Items["length"] extends 0
+      ? TupleBoundsError<"Expected at least 1 component for actionRow (got 0)">
+      : Items extends ReadonlyArray<ButtonComponent>
+        ? true extends ExceedsMax<ButtonComponent, Items, 5>
+          ? TupleBoundsError<`Expected at most 5 buttons for actionRow (got ${Items["length"]})`>
+          : Items
+        : Items extends readonly [SelectComponent]
+          ? Items
+          : TupleBoundsError<"Action row may contain 1..5 buttons or a single select menu (cannot mix selects and buttons)">;
+
+type AssertActionRowChildrenBrand<
+  Items extends ReadonlyArray<ActionRowChildComponent>,
+  Target,
+> = number extends Items["length"]
+  ? BoundsErrorBrand<"Dynamic arrays are not statically bounded for actionRow; use actionRowOf for runtime validation">
+  : Items["length"] extends 0
+    ? BoundsErrorBrand<"Expected at least 1 component for actionRow (got 0)">
+    : Items extends ReadonlyArray<ButtonComponent>
+      ? true extends ExceedsMax<ButtonComponent, Items, 5>
+        ? BoundsErrorBrand<`Expected at most 5 buttons for actionRow (got ${Items["length"]})`>
+        : Target
+      : Items extends readonly [SelectComponent]
+        ? Target
+        : BoundsErrorBrand<"Action row may contain 1..5 buttons or a single select menu (cannot mix selects and buttons)">;
+
+/**
+ * Compile-time bounded options accepted by {@link actionRow}.
+ */
+export interface BoundedActionRowOptions<Items extends ReadonlyArray<ActionRowChildComponent>> {
+  readonly components: Items;
   readonly id?: number;
 }
 
@@ -615,16 +788,55 @@ const isRowChildComponent = (
     | { readonly id?: number },
 ): value is ActionRowChildComponent => !Array.isArray(value) && "type" in value;
 
-/**
- * Build an action row holding up to five buttons or a single select menu.
- */
-export function actionRow(...buttons: UpToFive<ButtonComponent>): ActionRowComponent;
-export function actionRow(select: SelectComponent): ActionRowComponent;
-export function actionRow(
+const buildActionRowResult = (
   components: ReadonlyArray<ActionRowChildComponent>,
   options?: { readonly id?: number },
-): ActionRowComponent;
-export function actionRow(options: ActionRowOptions): ActionRowComponent;
+): Result.Result<ActionRowComponent, ComponentValidationError> => {
+  const idOpt = Option.flatMap(Option.fromUndefinedOr(options), (value) =>
+    Option.fromUndefinedOr(value.id),
+  );
+
+  const row: ActionRowComponent = Option.match(idOpt, {
+    onNone: () => ({ type: ComponentType.enums.ActionRow, components }),
+    onSome: (id) => ({ type: ComponentType.enums.ActionRow, components, id }),
+  });
+
+  return Result.map(validateActionRowChildren(row.components), () => row);
+};
+
+const extractRowIdOptions = (
+  candidate:
+    | ActionRowChildComponent
+    | ReadonlyArray<ActionRowChildComponent>
+    | ActionRowOptions
+    | { readonly id?: number }
+    | undefined,
+): { readonly id?: number } | undefined =>
+  Option.fromUndefinedOr(candidate).pipe(
+    Option.filter(
+      (value): value is { readonly id?: number } =>
+        Predicate.isObject(value) && !("type" in value) && !Array.isArray(value),
+    ),
+    Option.getOrUndefined,
+  );
+
+/**
+ * Build an action row holding 1 to 5 buttons or a single select menu (enforced at compile time).
+ */
+export function actionRow<const Buttons extends ReadonlyArray<ButtonComponent>>(
+  ...buttons: Buttons & AssertActionRowButtons<Buttons>
+): BoundedActionRow<Buttons>;
+export function actionRow<Select extends SelectComponent>(
+  select: Select,
+): BoundedActionRow<readonly [Select]>;
+export function actionRow<const Items extends ReadonlyArray<ActionRowChildComponent>>(
+  components: Items & AssertActionRowChildren<Items>,
+  options?: { readonly id?: number },
+): BoundedActionRow<Items>;
+export function actionRow<const Items extends ReadonlyArray<ActionRowChildComponent>>(
+  options: BoundedActionRowOptions<Items> &
+    AssertActionRowChildrenBrand<Items, BoundedActionRowOptions<Items>>,
+): BoundedActionRow<Items>;
 export function actionRow(
   ...args: ReadonlyArray<
     | ActionRowChildComponent
@@ -633,37 +845,15 @@ export function actionRow(
     | { readonly id?: number }
     | undefined
   >
-): ActionRowComponent {
+): BoundedActionRow {
   const first = Option.getOrThrow(Option.fromUndefinedOr(args[0]));
 
   if (isRowChildArray(first)) {
-    const idOpt = Option.fromUndefinedOr(args[1]).pipe(
-      Option.filter(
-        (value): value is { readonly id?: number } =>
-          Predicate.isObject(value) && !("type" in value) && !Array.isArray(value),
-      ),
-      Option.flatMap((value) => Option.fromUndefinedOr(value.id)),
-    );
-
-    const row: ActionRowComponent = Option.match(idOpt, {
-      onNone: () => ({ type: ComponentType.enums.ActionRow, components: first }),
-      onSome: (id) => ({ type: ComponentType.enums.ActionRow, components: first, id }),
-    });
-
-    unwrapValidation(validateActionRowChildren(row.components));
-
-    return row;
+    return unwrapValidation(buildActionRowResult(first, extractRowIdOptions(args[1])));
   }
 
   if (isActionRowOptions(first)) {
-    const row: ActionRowComponent = {
-      type: ComponentType.enums.ActionRow,
-      ...first,
-    };
-
-    unwrapValidation(validateActionRowChildren(row.components));
-
-    return row;
+    return unwrapValidation(buildActionRowResult(first.components, first));
   }
 
   const children: Array<ActionRowChildComponent> = [];
@@ -676,29 +866,29 @@ export function actionRow(
     }
   }
 
-  unwrapValidation(validateActionRowChildren(children));
-
-  return {
-    type: ComponentType.enums.ActionRow,
-    components: children,
-  };
+  return unwrapValidation(buildActionRowResult(children));
 }
 
 /**
  * Build an action row from a dynamically sized list, validating Discord's child limits.
  */
-export const actionRowOf = (
+export function actionRowOf(
+  options: ActionRowOptions,
+): Result.Result<ActionRowComponent, ComponentValidationError>;
+export function actionRowOf(
   components: ReadonlyArray<ActionRowChildComponent>,
   options?: { readonly id?: number },
-): Result.Result<ActionRowComponent, ComponentValidationError> => {
-  const row: ActionRowComponent = {
-    type: ComponentType.enums.ActionRow,
-    components,
-    ...options,
-  };
+): Result.Result<ActionRowComponent, ComponentValidationError>;
+export function actionRowOf(
+  componentsOrOptions: ReadonlyArray<ActionRowChildComponent> | ActionRowOptions,
+  options?: { readonly id?: number },
+): Result.Result<ActionRowComponent, ComponentValidationError> {
+  if (isRowChildArray(componentsOrOptions)) {
+    return buildActionRowResult(componentsOrOptions, options);
+  }
 
-  return Result.map(validateActionRowChildren(row.components), () => row);
-};
+  return buildActionRowResult(componentsOrOptions.components, componentsOrOptions);
+}
 
 /**
  * Optional fields of text inputs.
@@ -753,7 +943,7 @@ export const paragraphTextInput = (options: FixedStyleTextInputOptions): TextInp
   textInput({ ...options, style: TextInputStyle.enums.Paragraph });
 
 /**
- * Options for {@link fileUpload}.
+ * Options for {@link fileUploadOf} and dynamic file uploads.
  */
 export interface FileUploadOptions {
   readonly customId: string;
@@ -765,20 +955,42 @@ export interface FileUploadOptions {
 }
 
 /**
- * Build a modal file upload.
+ * Compile-time bounded options for {@link fileUpload}.
  */
-export const fileUpload = (options: FileUploadOptions): FileUploadComponent => {
-  if (Option.exists(Option.fromUndefinedOr(options.fileTypes), (types) => types.length > 10)) {
-    throw new ComponentValidationError({
-      reason: "FileUpload may specify at most 10 fileTypes",
-    });
-  }
+export interface BoundedFileUploadOptions<FileTypes extends ReadonlyArray<string>> {
+  readonly customId: string;
+  readonly minValues?: number;
+  readonly maxValues?: number;
+  readonly required?: boolean;
+  readonly fileTypes?: FileTypes;
+  readonly id?: number;
+}
 
-  return {
+/**
+ * Build a modal file upload from dynamic `fileTypes`, validating Discord's 10-type limit.
+ */
+export const fileUploadOf = (
+  options: FileUploadOptions,
+): Result.Result<FileUploadComponent, ComponentValidationError> =>
+  Result.map(validateFileUploadTypes(options.fileTypes), () => ({
     type: ComponentType.enums.FileUpload,
     ...options,
-  };
-};
+  }));
+
+/**
+ * Build a modal file upload with 0 to 10 `fileTypes` (enforced at compile time).
+ */
+export const fileUpload = <const FileTypes extends ReadonlyArray<string> = readonly []>(
+  options: BoundedFileUploadOptions<FileTypes> &
+    AssertTupleLengthBrand<
+      string,
+      FileTypes,
+      0,
+      10,
+      "fileUpload",
+      BoundedFileUploadOptions<FileTypes>
+    >,
+): FileUploadComponent => unwrapValidation(fileUploadOf(options));
 
 /**
  * Optional fields of choice options ({@link radioOption}, {@link checkboxOption}).
@@ -857,7 +1069,7 @@ export function checkboxOption(
 export const checkboxGroupOption = checkboxOption;
 
 /**
- * Options for {@link radioGroup}; Discord requires between two and ten options.
+ * Options for {@link radioGroupOf} and dynamic radio groups; Discord requires 2 to 10 options.
  */
 export interface RadioGroupOptions {
   readonly customId: string;
@@ -867,23 +1079,43 @@ export interface RadioGroupOptions {
 }
 
 /**
- * Build a modal radio group.
+ * Compile-time bounded options for {@link radioGroup}.
  */
-export const radioGroup = (options: RadioGroupOptions): RadioGroupComponent => {
-  if (options.options.length < 2 || options.options.length > 10) {
-    throw new ComponentValidationError({
-      reason: "RadioGroup requires between 2 and 10 options",
-    });
-  }
-
-  return {
-    type: ComponentType.enums.RadioGroup,
-    ...options,
-  };
-};
+export interface BoundedRadioGroupOptions<Options extends ReadonlyArray<RadioGroupOption>> {
+  readonly customId: string;
+  readonly options: Options;
+  readonly required?: boolean;
+  readonly id?: number;
+}
 
 /**
- * Options for {@link checkboxGroup}; Discord requires between one and ten options.
+ * Build a modal radio group from a dynamically sized option array.
+ */
+export const radioGroupOf = (
+  options: RadioGroupOptions,
+): Result.Result<RadioGroupComponent, ComponentValidationError> =>
+  Result.map(validateRadioGroupOptions(options.options), () => ({
+    type: ComponentType.enums.RadioGroup,
+    ...options,
+  }));
+
+/**
+ * Build a modal radio group with 2 to 10 options (enforced at compile time).
+ */
+export const radioGroup = <const Options extends ReadonlyArray<RadioGroupOption>>(
+  options: BoundedRadioGroupOptions<Options> &
+    AssertTupleLengthBrand<
+      RadioGroupOption,
+      Options,
+      2,
+      10,
+      "radioGroup",
+      BoundedRadioGroupOptions<Options>
+    >,
+): RadioGroupComponent => unwrapValidation(radioGroupOf(options));
+
+/**
+ * Options for {@link checkboxGroupOf} and dynamic checkbox groups; Discord requires 1 to 10 options.
  */
 export interface CheckboxGroupOptions {
   readonly customId: string;
@@ -895,20 +1127,42 @@ export interface CheckboxGroupOptions {
 }
 
 /**
- * Build a modal checkbox group.
+ * Compile-time bounded options for {@link checkboxGroup}.
  */
-export const checkboxGroup = (options: CheckboxGroupOptions): CheckboxGroupComponent => {
-  if (options.options.length < 1 || options.options.length > 10) {
-    throw new ComponentValidationError({
-      reason: "CheckboxGroup requires between 1 and 10 options",
-    });
-  }
+export interface BoundedCheckboxGroupOptions<Options extends ReadonlyArray<CheckboxGroupOption>> {
+  readonly customId: string;
+  readonly options: Options;
+  readonly minValues?: number;
+  readonly maxValues?: number;
+  readonly required?: boolean;
+  readonly id?: number;
+}
 
-  return {
+/**
+ * Build a modal checkbox group from a dynamically sized option array.
+ */
+export const checkboxGroupOf = (
+  options: CheckboxGroupOptions,
+): Result.Result<CheckboxGroupComponent, ComponentValidationError> =>
+  Result.map(validateCheckboxGroupOptions(options.options), () => ({
     type: ComponentType.enums.CheckboxGroup,
     ...options,
-  };
-};
+  }));
+
+/**
+ * Build a modal checkbox group with 1 to 10 options (enforced at compile time).
+ */
+export const checkboxGroup = <const Options extends ReadonlyArray<CheckboxGroupOption>>(
+  options: BoundedCheckboxGroupOptions<Options> &
+    AssertTupleLengthBrand<
+      CheckboxGroupOption,
+      Options,
+      1,
+      10,
+      "checkboxGroup",
+      BoundedCheckboxGroupOptions<Options>
+    >,
+): CheckboxGroupComponent => unwrapValidation(checkboxGroupOf(options));
 
 /**
  * Options for {@link checkbox}.
@@ -1088,11 +1342,19 @@ export function thumbnail(
  */
 export type SectionText = string | TextDisplayComponent;
 
+/**
+ * Length-preserving {@link SectionComponent} subtype returned by bounded section constructors.
+ */
+export interface BoundedSection<
+  Items extends ReadonlyArray<SectionText> = ReadonlyArray<SectionText>,
+>
+  extends SectionComponent, BoundedItemsBrand<Items> {}
+
 const toTextDisplay = (text: SectionText): TextDisplayComponent =>
   Predicate.isString(text) ? textDisplay(text) : text;
 
 /**
- * Object options accepted by {@link section}.
+ * Object options accepted by {@link sectionOf} and dynamic sections.
  */
 export interface SectionOptions {
   readonly components: ReadonlyArray<SectionText>;
@@ -1101,45 +1363,81 @@ export interface SectionOptions {
 }
 
 /**
- * Build a section: one to three text blocks next to a button or thumbnail accessory.
+ * Compile-time bounded object options accepted by {@link section}.
  */
-export function section(options: SectionOptions): SectionComponent;
-export function section(
+export interface BoundedSectionOptions<Texts extends ReadonlyArray<SectionText>> {
+  readonly components: Texts;
+  readonly accessory: ButtonComponent | ThumbnailComponent;
+  readonly id?: number;
+}
+
+const buildSectionResult = (
   accessory: ButtonComponent | ThumbnailComponent,
-  ...texts: UpToThree<SectionText>
-): SectionComponent;
+  texts: ReadonlyArray<SectionText>,
+  options?: { readonly id?: number },
+): Result.Result<SectionComponent, ComponentValidationError> => {
+  const idOpt = Option.flatMap(Option.fromUndefinedOr(options), (value) =>
+    Option.fromUndefinedOr(value.id),
+  );
+
+  return Result.map(validateSectionTexts(texts.length), () =>
+    Option.match(idOpt, {
+      onNone: () => ({
+        type: ComponentType.enums.Section,
+        components: Arr.map(texts, toTextDisplay),
+        accessory,
+      }),
+      onSome: (id) => ({
+        type: ComponentType.enums.Section,
+        components: Arr.map(texts, toTextDisplay),
+        accessory,
+        id,
+      }),
+    }),
+  );
+};
+
+/**
+ * Build a section: 1 to 3 text blocks next to a button or thumbnail accessory (enforced at compile time).
+ */
+export function section<const Texts extends ReadonlyArray<SectionText>>(
+  options: BoundedSectionOptions<Texts> &
+    AssertTupleLengthBrand<SectionText, Texts, 1, 3, "section", BoundedSectionOptions<Texts>>,
+): BoundedSection<Texts>;
+export function section<const Texts extends ReadonlyArray<SectionText>>(
+  accessory: ButtonComponent | ThumbnailComponent,
+  ...texts: Texts & AssertTupleLength<SectionText, Texts, 1, 3, "section", "sectionOf">
+): BoundedSection<Texts>;
 export function section(
   first: ButtonComponent | ThumbnailComponent | SectionOptions,
   ...texts: ReadonlyArray<SectionText>
-): SectionComponent {
+): BoundedSection {
   if ("components" in first) {
-    if (first.components.length === 0 || first.components.length > MAX_SECTION_TEXTS) {
-      throw new ComponentValidationError({
-        reason: `Section requires between 1 and ${MAX_SECTION_TEXTS} text display components`,
-      });
-    }
-
-    const { components, accessory, ...rest } = first;
-
-    return {
-      type: ComponentType.enums.Section,
-      components: Arr.map(components, toTextDisplay),
-      accessory,
-      ...rest,
-    };
+    return unwrapValidation(buildSectionResult(first.accessory, first.components, first));
   }
 
-  if (texts.length === 0 || texts.length > MAX_SECTION_TEXTS) {
-    throw new ComponentValidationError({
-      reason: `Section requires between 1 and ${MAX_SECTION_TEXTS} text display components`,
-    });
+  return unwrapValidation(buildSectionResult(first, texts));
+}
+
+/**
+ * Build a section from dynamically sized text blocks, validating Discord's 1..3 limit.
+ */
+export function sectionOf(
+  options: SectionOptions,
+): Result.Result<SectionComponent, ComponentValidationError>;
+export function sectionOf(
+  accessory: ButtonComponent | ThumbnailComponent,
+  ...texts: ReadonlyArray<SectionText>
+): Result.Result<SectionComponent, ComponentValidationError>;
+export function sectionOf(
+  first: ButtonComponent | ThumbnailComponent | SectionOptions,
+  ...texts: ReadonlyArray<SectionText>
+): Result.Result<SectionComponent, ComponentValidationError> {
+  if ("components" in first) {
+    return buildSectionResult(first.accessory, first.components, first);
   }
 
-  return {
-    type: ComponentType.enums.Section,
-    components: Arr.map(texts, toTextDisplay),
-    accessory: first,
-  };
+  return buildSectionResult(first, texts);
 }
 
 /**
@@ -1189,14 +1487,30 @@ export function mediaGalleryItem(
  */
 export type MediaGalleryItemInput = string | MediaGalleryItem;
 
+/**
+ * Length-preserving {@link MediaGalleryComponent} subtype returned by bounded gallery constructors.
+ */
+export interface BoundedMediaGallery<
+  Items extends ReadonlyArray<MediaGalleryItemInput> = ReadonlyArray<MediaGalleryItemInput>,
+>
+  extends MediaGalleryComponent, BoundedItemsBrand<Items> {}
+
 const toGalleryItem = (item: MediaGalleryItemInput): MediaGalleryItem =>
   Predicate.isString(item) ? mediaGalleryItem(item) : item;
 
 /**
- * Object options accepted by {@link mediaGallery}.
+ * Object options accepted by {@link mediaGalleryOf} and dynamic media galleries.
  */
 export interface MediaGalleryOptions {
   readonly items: ReadonlyArray<MediaGalleryItemInput>;
+  readonly id?: number;
+}
+
+/**
+ * Compile-time bounded object options accepted by {@link mediaGallery}.
+ */
+export interface BoundedMediaGalleryOptions<Items extends ReadonlyArray<MediaGalleryItemInput>> {
+  readonly items: Items;
   readonly id?: number;
 }
 
@@ -1204,43 +1518,80 @@ const isMediaGalleryOptions = (
   value: MediaGalleryItemInput | MediaGalleryOptions,
 ): value is MediaGalleryOptions => !Predicate.isString(value) && "items" in value;
 
+const buildMediaGalleryResult = (
+  items: ReadonlyArray<MediaGalleryItemInput>,
+  options?: { readonly id?: number },
+): Result.Result<MediaGalleryComponent, ComponentValidationError> => {
+  const idOpt = Option.flatMap(Option.fromUndefinedOr(options), (value) =>
+    Option.fromUndefinedOr(value.id),
+  );
+
+  return Result.map(validateMediaGalleryItems(items.length), () =>
+    Option.match(idOpt, {
+      onNone: () => ({
+        type: ComponentType.enums.MediaGallery,
+        items: Arr.map(items, toGalleryItem),
+      }),
+      onSome: (id) => ({
+        type: ComponentType.enums.MediaGallery,
+        items: Arr.map(items, toGalleryItem),
+        id,
+      }),
+    }),
+  );
+};
+
+const resolveMediaGalleryArgs = (
+  first: MediaGalleryItemInput | MediaGalleryOptions | undefined,
+  rest: ReadonlyArray<MediaGalleryItemInput>,
+): Result.Result<MediaGalleryComponent, ComponentValidationError> =>
+  Option.match(Option.fromUndefinedOr(first), {
+    onNone: () => buildMediaGalleryResult([]),
+    onSome: (head) =>
+      isMediaGalleryOptions(head)
+        ? buildMediaGalleryResult(head.items, head)
+        : buildMediaGalleryResult([head, ...rest]),
+  });
+
 /**
- * Build a media gallery; Discord accepts one to ten items.
+ * Build a media gallery; Discord accepts 1 to 10 items (enforced at compile time).
  */
-export function mediaGallery(options: MediaGalleryOptions): MediaGalleryComponent;
-export function mediaGallery(...items: AtLeastOne<MediaGalleryItemInput>): MediaGalleryComponent;
+export function mediaGallery<const Items extends ReadonlyArray<MediaGalleryItemInput>>(
+  options: BoundedMediaGalleryOptions<Items> &
+    AssertTupleLengthBrand<
+      MediaGalleryItemInput,
+      Items,
+      1,
+      10,
+      "mediaGallery",
+      BoundedMediaGalleryOptions<Items>
+    >,
+): BoundedMediaGallery<Items>;
+export function mediaGallery<const Items extends ReadonlyArray<MediaGalleryItemInput>>(
+  ...items: Items &
+    AssertTupleLength<MediaGalleryItemInput, Items, 1, 10, "mediaGallery", "mediaGalleryOf">
+): BoundedMediaGallery<Items>;
 export function mediaGallery(
-  first: MediaGalleryItemInput | MediaGalleryOptions,
+  first?: MediaGalleryItemInput | MediaGalleryOptions,
   ...rest: ReadonlyArray<MediaGalleryItemInput>
-): MediaGalleryComponent {
-  if (isMediaGalleryOptions(first)) {
-    if (first.items.length === 0 || first.items.length > MAX_MEDIA_GALLERY_ITEMS) {
-      throw new ComponentValidationError({
-        reason: `MediaGallery requires between 1 and ${MAX_MEDIA_GALLERY_ITEMS} items`,
-      });
-    }
+): BoundedMediaGallery {
+  return unwrapValidation(resolveMediaGalleryArgs(first, rest));
+}
 
-    const { items, ...options } = first;
-
-    return {
-      type: ComponentType.enums.MediaGallery,
-      items: Arr.map(items, toGalleryItem),
-      ...options,
-    };
-  }
-
-  const allItems: Array<MediaGalleryItemInput> = [first, ...rest];
-
-  if (allItems.length === 0 || allItems.length > MAX_MEDIA_GALLERY_ITEMS) {
-    throw new ComponentValidationError({
-      reason: `MediaGallery requires between 1 and ${MAX_MEDIA_GALLERY_ITEMS} items`,
-    });
-  }
-
-  return {
-    type: ComponentType.enums.MediaGallery,
-    items: Arr.map(allItems, toGalleryItem),
-  };
+/**
+ * Build a media gallery from dynamically sized items, validating Discord's 1..10 limit.
+ */
+export function mediaGalleryOf(
+  options: MediaGalleryOptions,
+): Result.Result<MediaGalleryComponent, ComponentValidationError>;
+export function mediaGalleryOf(
+  ...items: ReadonlyArray<MediaGalleryItemInput>
+): Result.Result<MediaGalleryComponent, ComponentValidationError>;
+export function mediaGalleryOf(
+  first?: MediaGalleryItemInput | MediaGalleryOptions,
+  ...rest: ReadonlyArray<MediaGalleryItemInput>
+): Result.Result<MediaGalleryComponent, ComponentValidationError> {
+  return resolveMediaGalleryArgs(first, rest);
 }
 
 /**
@@ -1316,7 +1667,7 @@ export const largeSeparator = (options?: Omit<SeparatorOptions, "spacing">): Sep
   separator({ ...options, spacing: SeparatorSpacing.enums.Large });
 
 /**
- * Optional fields of {@link container}.
+ * Optional fields of {@link containerOf} and dynamic containers.
  */
 export interface ContainerOptions {
   readonly accentColor?: number | null;
@@ -1325,9 +1676,27 @@ export interface ContainerOptions {
 }
 
 /**
- * Object options accepted by {@link container}.
+ * Object options accepted by {@link containerOf} and dynamic containers.
  */
 export interface ContainerObjectOptions extends ContainerOptions {
+  readonly components: ReadonlyArray<ContainerChildComponent>;
+}
+
+/**
+ * Compile-time bounded options accepted by {@link container}.
+ */
+export interface BoundedContainerOptions<AccentColor extends number | null> {
+  readonly accentColor?: AccentColor & ValidAccentColor<AccentColor>;
+  readonly spoiler?: boolean;
+  readonly id?: number;
+}
+
+/**
+ * Compile-time bounded object options accepted by {@link container}.
+ */
+export interface BoundedContainerObjectOptions<
+  AccentColor extends number | null,
+> extends BoundedContainerOptions<AccentColor> {
   readonly components: ReadonlyArray<ContainerChildComponent>;
 }
 
@@ -1335,18 +1704,10 @@ const isContainerChildArray = (
   value: ReadonlyArray<ContainerChildComponent> | ContainerObjectOptions,
 ): value is ReadonlyArray<ContainerChildComponent> => Array.isArray(value);
 
-/**
- * Build a container grouping V2 components with an optional accent color.
- */
-export function container(options: ContainerObjectOptions): ContainerComponent;
-export function container(
-  components: ReadonlyArray<ContainerChildComponent>,
-  options?: ContainerOptions,
-): ContainerComponent;
-export function container(
+const buildContainerResult = (
   componentsOrOptions: ReadonlyArray<ContainerChildComponent> | ContainerObjectOptions,
   options?: ContainerOptions,
-): ContainerComponent {
+): Result.Result<ContainerComponent, ComponentValidationError> => {
   const resolved: ContainerComponent = isContainerChildArray(componentsOrOptions)
     ? {
         type: ComponentType.enums.Container,
@@ -1358,20 +1719,41 @@ export function container(
         ...componentsOrOptions,
       };
 
-  const color = Option.fromUndefinedOr(resolved.accentColor).pipe(
-    Option.flatMap(Option.fromNullishOr),
-  );
+  return Result.map(validateAccentColor(resolved.accentColor), () => resolved);
+};
 
-  if (
-    Option.isSome(color) &&
-    (!Number.isInteger(color.value) || color.value < 0 || color.value > MAX_ACCENT_COLOR)
-  ) {
-    throw new ComponentValidationError({
-      reason: `Container accentColor must be an integer between 0 and ${MAX_ACCENT_COLOR}`,
-    });
-  }
+/**
+ * Build a container grouping V2 components with an optional 24-bit accent color (`0..0xffffff`).
+ */
+export function container<AccentColor extends number | null = number>(
+  options: BoundedContainerObjectOptions<AccentColor>,
+): ContainerComponent;
+export function container<AccentColor extends number | null = number>(
+  components: ReadonlyArray<ContainerChildComponent>,
+  options?: BoundedContainerOptions<AccentColor>,
+): ContainerComponent;
+export function container(
+  componentsOrOptions: ReadonlyArray<ContainerChildComponent> | ContainerObjectOptions,
+  options?: ContainerOptions,
+): ContainerComponent {
+  return unwrapValidation(buildContainerResult(componentsOrOptions, options));
+}
 
-  return resolved;
+/**
+ * Build a container from dynamic options, validating `accentColor` as a `Result`.
+ */
+export function containerOf(
+  options: ContainerObjectOptions,
+): Result.Result<ContainerComponent, ComponentValidationError>;
+export function containerOf(
+  components: ReadonlyArray<ContainerChildComponent>,
+  options?: ContainerOptions,
+): Result.Result<ContainerComponent, ComponentValidationError>;
+export function containerOf(
+  componentsOrOptions: ReadonlyArray<ContainerChildComponent> | ContainerObjectOptions,
+  options?: ContainerOptions,
+): Result.Result<ContainerComponent, ComponentValidationError> {
+  return buildContainerResult(componentsOrOptions, options);
 }
 
 const setField =
@@ -1399,9 +1781,15 @@ export const withRequired = (value = true) => setField("required", value);
 export const withSpoiler = (value = true) => setField("spoiler", value);
 
 /**
- * Pipeable: return a copy of a container with its accent color set.
+ * Pipeable: return a copy of a container with its 24-bit accent color set (`0..0xffffff` or `null`).
  */
-export const withAccentColor = (color: number | null) => setField("accentColor", color);
+export const withAccentColor =
+  <AccentColor extends number | null>(color: AccentColor & ValidAccentColor<AccentColor>) =>
+  <C extends { readonly accentColor?: number | null }>(component: C): C => {
+    unwrapValidation(validateAccentColor(color));
+
+    return setField<"accentColor", number | null>("accentColor", color)(component);
+  };
 
 /**
  * Pipeable: return a copy of a separator with `divider` set.
@@ -1428,18 +1816,60 @@ export const withMinValues = (minValues: number) => setField("minValues", minVal
  */
 export const withMaxValues = (maxValues: number) => setField("maxValues", maxValues);
 
+type AssertRowAddedChildren<Added extends ReadonlyArray<ActionRowChildComponent>> =
+  number extends Added["length"]
+    ? TupleBoundsError<"Dynamic arrays are not statically bounded for addRowComponents; use addRowComponentsOf for runtime validation">
+    : Added["length"] extends 0
+      ? TupleBoundsError<"Expected at least 1 button for addRowComponents (got 0)">
+      : Added extends ReadonlyArray<ButtonComponent>
+        ? true extends ExceedsMax<ButtonComponent, Added, 5>
+          ? TupleBoundsError<`Expected at most 5 buttons for addRowComponents (got ${Added["length"]})`>
+          : Added
+        : TupleBoundsError<"addRowComponents only accepts buttons (action rows with selects cannot hold additional components)">;
+
+type AssertRowAppend<
+  Existing extends ReadonlyArray<ActionRowChildComponent>,
+  Added extends ReadonlyArray<ActionRowChildComponent>,
+> = number extends Existing["length"]
+  ? BoundsErrorBrand<"Dynamic action rows are not statically bounded in addRowComponents; use addRowComponentsOf">
+  : number extends Added["length"]
+    ? BoundsErrorBrand<"Dynamic arrays are not statically bounded in addRowComponents; use addRowComponentsOf">
+    : Existing extends ReadonlyArray<ButtonComponent>
+      ? Added extends ReadonlyArray<ButtonComponent>
+        ? true extends ExceedsMax<ActionRowChildComponent, readonly [...Existing, ...Added], 5>
+          ? BoundsErrorBrand<`Action row may contain at most 5 buttons (got ${(readonly [...Existing, ...Added])["length"] & number})`>
+          : BoundedActionRow<Existing>
+        : BoundsErrorBrand<"Cannot append non-button components to an action row">
+      : BoundsErrorBrand<"Cannot append components to an action row that already contains a select menu">;
+
+const appendRowComponentsResult = (
+  row: ActionRowComponent,
+  children: ReadonlyArray<ActionRowChildComponent>,
+): Result.Result<ActionRowComponent, ComponentValidationError> => {
+  const next = [...row.components, ...children];
+
+  return Result.map(validateActionRowChildren(next), () => ({ ...row, components: next }));
+};
+
 /**
- * Pipeable: return a new `ActionRowComponent` with additional child components appended.
+ * Pipeable: return a bounded {@link BoundedActionRow} with additional button children appended.
  */
 export const addRowComponents =
+  <const Added extends ReadonlyArray<ActionRowChildComponent>>(
+    ...children: Added & AssertRowAddedChildren<Added>
+  ) =>
+  <Existing extends ReadonlyArray<ActionRowChildComponent>>(
+    row: BoundedActionRow<Existing> & AssertRowAppend<Existing, Added>,
+  ): BoundedActionRow<readonly [...Existing, ...Added]> =>
+    unwrapValidation(appendRowComponentsResult(row, children));
+
+/**
+ * Pipeable: safely append dynamic child components to an {@link ActionRowComponent}.
+ */
+export const addRowComponentsOf =
   (...children: ReadonlyArray<ActionRowChildComponent>) =>
-  (row: ActionRowComponent): ActionRowComponent => {
-    const next = [...row.components, ...children];
-
-    unwrapValidation(validateActionRowChildren(next));
-
-    return { ...row, components: next };
-  };
+  (row: ActionRowComponent): Result.Result<ActionRowComponent, ComponentValidationError> =>
+    appendRowComponentsResult(row, children);
 
 /**
  * Pipeable: return a new `ContainerComponent` with additional child components appended.
@@ -1451,56 +1881,124 @@ export const addContainerComponents =
     components: [...parent.components, ...children],
   });
 
+const appendSectionTextsResult = (
+  parent: SectionComponent,
+  texts: ReadonlyArray<SectionText>,
+): Result.Result<SectionComponent, ComponentValidationError> => {
+  const next = [...parent.components, ...Arr.map(texts, toTextDisplay)];
+
+  return Result.map(validateSectionTexts(next.length), () => ({ ...parent, components: next }));
+};
+
 /**
- * Pipeable: return a new `SectionComponent` with additional text display blocks appended.
+ * Pipeable: return a bounded {@link BoundedSection} with additional text blocks appended (1..3 total).
  */
 export const addSectionTexts =
-  (...texts: ReadonlyArray<SectionText>) =>
-  (parent: SectionComponent): SectionComponent => {
-    const next = [...parent.components, ...Arr.map(texts, toTextDisplay)];
-
-    if (next.length === 0 || next.length > MAX_SECTION_TEXTS) {
-      throw new ComponentValidationError({
-        reason: `Section requires between 1 and ${MAX_SECTION_TEXTS} text display components`,
-      });
-    }
-
-    return { ...parent, components: next };
-  };
+  <const Added extends ReadonlyArray<SectionText>>(
+    ...texts: Added &
+      AssertTupleLength<SectionText, Added, 1, 3, "addSectionTexts", "addSectionTextsOf">
+  ) =>
+  <Existing extends ReadonlyArray<SectionText>>(
+    parent: BoundedSection<Existing> &
+      AssertAppendLength<
+        SectionText,
+        Existing,
+        Added,
+        3,
+        "addSectionTexts",
+        "addSectionTextsOf",
+        BoundedSection<Existing>
+      >,
+  ): BoundedSection<readonly [...Existing, ...Added]> =>
+    unwrapValidation(appendSectionTextsResult(parent, texts));
 
 /**
- * Pipeable: return a new `MediaGalleryComponent` with additional items appended.
+ * Pipeable: safely append dynamic text blocks to a {@link SectionComponent}.
+ */
+export const addSectionTextsOf =
+  (...texts: ReadonlyArray<SectionText>) =>
+  (parent: SectionComponent): Result.Result<SectionComponent, ComponentValidationError> =>
+    appendSectionTextsResult(parent, texts);
+
+const appendMediaItemsResult = (
+  gallery: MediaGalleryComponent,
+  items: ReadonlyArray<MediaGalleryItemInput>,
+): Result.Result<MediaGalleryComponent, ComponentValidationError> => {
+  const next = [...gallery.items, ...Arr.map(items, toGalleryItem)];
+
+  return Result.map(validateMediaGalleryItems(next.length), () => ({ ...gallery, items: next }));
+};
+
+/**
+ * Pipeable: return a bounded {@link BoundedMediaGallery} with additional items appended (1..10 total).
  */
 export const addMediaItems =
-  (...items: ReadonlyArray<MediaGalleryItemInput>) =>
-  (gallery: MediaGalleryComponent): MediaGalleryComponent => {
-    const next = [...gallery.items, ...Arr.map(items, toGalleryItem)];
-
-    if (next.length === 0 || next.length > MAX_MEDIA_GALLERY_ITEMS) {
-      throw new ComponentValidationError({
-        reason: `MediaGallery requires between 1 and ${MAX_MEDIA_GALLERY_ITEMS} items`,
-      });
-    }
-
-    return { ...gallery, items: next };
-  };
+  <const Added extends ReadonlyArray<MediaGalleryItemInput>>(
+    ...items: Added &
+      AssertTupleLength<MediaGalleryItemInput, Added, 1, 10, "addMediaItems", "addMediaItemsOf">
+  ) =>
+  <Existing extends ReadonlyArray<MediaGalleryItemInput>>(
+    gallery: BoundedMediaGallery<Existing> &
+      AssertAppendLength<
+        MediaGalleryItemInput,
+        Existing,
+        Added,
+        10,
+        "addMediaItems",
+        "addMediaItemsOf",
+        BoundedMediaGallery<Existing>
+      >,
+  ): BoundedMediaGallery<readonly [...Existing, ...Added]> =>
+    unwrapValidation(appendMediaItemsResult(gallery, items));
 
 /**
- * Pipeable: return a new `StringSelectComponent` with additional options appended.
+ * Pipeable: safely append dynamic items to a {@link MediaGalleryComponent}.
+ */
+export const addMediaItemsOf =
+  (...items: ReadonlyArray<MediaGalleryItemInput>) =>
+  (
+    gallery: MediaGalleryComponent,
+  ): Result.Result<MediaGalleryComponent, ComponentValidationError> =>
+    appendMediaItemsResult(gallery, items);
+
+const appendSelectOptionsResult = (
+  select: StringSelectComponent,
+  options: ReadonlyArray<SelectOption>,
+): Result.Result<StringSelectComponent, ComponentValidationError> => {
+  const next = [...select.options, ...options];
+
+  return Result.map(validateStringSelectOptions(next), () => ({ ...select, options: next }));
+};
+
+/**
+ * Pipeable: return a bounded {@link BoundedStringSelect} with additional options appended (1..25 total).
  */
 export const addSelectOptions =
+  <const Added extends ReadonlyArray<SelectOption>>(
+    ...options: Added &
+      AssertTupleLength<SelectOption, Added, 1, 25, "addSelectOptions", "addSelectOptionsOf">
+  ) =>
+  <Existing extends ReadonlyArray<SelectOption>>(
+    select: BoundedStringSelect<Existing> &
+      AssertAppendLength<
+        SelectOption,
+        Existing,
+        Added,
+        25,
+        "addSelectOptions",
+        "addSelectOptionsOf",
+        BoundedStringSelect<Existing>
+      >,
+  ): BoundedStringSelect<readonly [...Existing, ...Added]> =>
+    unwrapValidation(appendSelectOptionsResult(select, options));
+
+/**
+ * Pipeable: safely append dynamic options to a {@link StringSelectComponent}.
+ */
+export const addSelectOptionsOf =
   (...options: ReadonlyArray<SelectOption>) =>
-  (select: StringSelectComponent): StringSelectComponent => {
-    const next = [...select.options, ...options];
-
-    if (next.length > MAX_SELECT_OPTIONS) {
-      throw new ComponentValidationError({
-        reason: `String select may have at most ${MAX_SELECT_OPTIONS} options`,
-      });
-    }
-
-    return { ...select, options: next };
-  };
+  (select: StringSelectComponent): Result.Result<StringSelectComponent, ComponentValidationError> =>
+    appendSelectOptionsResult(select, options);
 
 /**
  * Validate and materialize a message component via round-trip schema encode/decode.
@@ -1542,6 +2040,7 @@ export const Components = {
   roleDefaultValue,
   channelDefaultValue,
   stringSelect,
+  stringSelectOf,
   userSelect,
   roleSelect,
   mentionableSelect,
@@ -1550,12 +2049,15 @@ export const Components = {
   shortTextInput,
   paragraphTextInput,
   fileUpload,
+  fileUploadOf,
   radioOption,
   radioGroupOption,
   radioGroup,
+  radioGroupOf,
   checkboxOption,
   checkboxGroupOption,
   checkboxGroup,
+  checkboxGroupOf,
   checkbox,
   label,
   unfurledMedia,
@@ -1563,13 +2065,16 @@ export const Components = {
   textDisplay,
   thumbnail,
   section,
+  sectionOf,
   mediaGalleryItem,
   mediaGallery,
+  mediaGalleryOf,
   file,
   separator,
   smallSeparator,
   largeSeparator,
   container,
+  containerOf,
   withId,
   withDisabled,
   withRequired,
@@ -1581,10 +2086,14 @@ export const Components = {
   withMinValues,
   withMaxValues,
   addRowComponents,
+  addRowComponentsOf,
   addContainerComponents,
   addSectionTexts,
+  addSectionTextsOf,
   addMediaItems,
+  addMediaItemsOf,
   addSelectOptions,
+  addSelectOptionsOf,
   descriptionOf,
   validateMessageComponent,
   validateModalComponent,

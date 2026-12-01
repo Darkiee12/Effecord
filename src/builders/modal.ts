@@ -21,6 +21,17 @@ import {
   textDisplay as buildTextDisplay,
   textInput as buildTextInput,
 } from "./components";
+import type {
+  AppendSlots,
+  BoundsErrorBrand,
+  BuilderSlot,
+  CanAppendSlots,
+  ExceedsMax,
+  FlattenSlotItems,
+  NonEmptySlots,
+  SlotsFromInitialItems,
+  TupleBoundsError,
+} from "./bounds";
 
 const MAX_CUSTOM_ID_LENGTH = 100;
 const MAX_TITLE_LENGTH = 45;
@@ -181,9 +192,61 @@ const toModalTextInputComponent = (
   });
 };
 
-const isModalBuilder = (
+const unwrapValidation = <A>(result: Result.Result<A, ModalValidationError>): A => {
+  if (Result.isFailure(result)) {
+    throw result.failure;
+  }
+
+  return result.success;
+};
+
+declare const ModalSlotsSymbol: unique symbol;
+
+type AssertMaxInitialModalComponentsBrand<
+  Components extends ReadonlyArray<ModalTopLevelComponent>,
+  Target,
+> = number extends Components["length"]
+  ? Target
+  : true extends ExceedsMax<ModalTopLevelComponent, Components, 5>
+    ? BoundsErrorBrand<`ModalBuilder.make accepts at most 5 components (got ${Components["length"]})`>
+    : Target;
+
+type AssertModalCanAppend<
+  Existing extends ReadonlyArray<BuilderSlot>,
+  Added extends ReadonlyArray<BuilderSlot>,
+  Method extends string,
+> =
+  CanAppendSlots<Existing, Added, 5> extends true
+    ? ModalBuilder<Existing>
+    : BoundsErrorBrand<`${Method} exceeds Discord limit of 5 modal components`>;
+
+type AssertModalStaticComponents<
+  Items extends ReadonlyArray<ModalTopLevelComponent | ReadonlyArray<ModalTopLevelComponent>>,
+> =
+  CanAppendSlots<readonly [], FlattenSlotItems<ModalTopLevelComponent, Items, 5>, 5> extends true
+    ? Items
+    : TupleBoundsError<"ModalBuilder.addComponents accepts at most 5 components">;
+
+type AssertNonEmptyModal<Slots extends ReadonlyArray<BuilderSlot>> = number extends Slots["length"]
+  ? ModalBuilder<Slots>
+  : Slots extends readonly [BuilderSlot, ...ReadonlyArray<BuilderSlot>]
+    ? ModalBuilder<Slots>
+    : BoundsErrorBrand<"Modal must contain at least 1 component before building">;
+
+/**
+ * Compile-time bounded properties accepted by {@link ModalBuilder.make}.
+ */
+export interface BoundedModalBuilderInput<
+  Components extends ReadonlyArray<ModalTopLevelComponent>,
+> {
+  readonly customId?: string;
+  readonly title?: string;
+  readonly components?: Components;
+}
+
+const isModalBuilder = <Slots extends ReadonlyArray<BuilderSlot>>(
   value:
-    | ModalBuilder
+    | ModalBuilder<Slots>
     | string
     | LabelComponent
     | LabelOptions
@@ -193,7 +256,7 @@ const isModalBuilder = (
     | ModalTopLevelComponent
     | ReadonlyArray<ModalTopLevelComponent>
     | undefined,
-): value is ModalBuilder => value instanceof ModalBuilder;
+): value is ModalBuilder<Slots> => value instanceof ModalBuilder;
 
 const isModalComponentArray = (
   value: ModalTopLevelComponent | ReadonlyArray<ModalTopLevelComponent>,
@@ -229,10 +292,25 @@ const isLabelChildComponent = (
   value: LabelChildComponent | LabelExtras,
 ): value is LabelChildComponent => "type" in value;
 
+const resolveLabelComponent = (
+  first: string | LabelComponent | LabelOptions,
+  component?: LabelChildComponent,
+  extras?: LabelExtras,
+): LabelComponent =>
+  Predicate.isString(first)
+    ? buildLabel(first, Option.getOrThrow(Option.fromUndefinedOr(component)), extras)
+    : isLabelComponent(first)
+      ? first
+      : buildLabel(first);
+
 /**
- * Immutable, pipeable builder for Discord modal interaction responses ({@link InteractionModalCallbackData}).
+ * Immutable, pipeable builder for Discord modal interaction responses ({@link InteractionModalCallbackData})
+ * with compile-time component bounds (1..5 on `.build()` / `.toResponse()`).
  */
-export class ModalBuilder extends Pipeable.Class {
+export class ModalBuilder<Slots extends ReadonlyArray<BuilderSlot> = ReadonlyArray<BuilderSlot>>
+  extends Pipeable.Class
+{
+  declare readonly [ModalSlotsSymbol]: Slots;
   readonly #state: ModalState;
 
   constructor(state: ModalState = emptyState) {
@@ -241,33 +319,40 @@ export class ModalBuilder extends Pipeable.Class {
   }
 
   /**
-   * Create an empty `ModalBuilder`.
+   * Create an empty `ModalBuilder` with 0 components.
    */
-  static empty(): ModalBuilder {
-    return new ModalBuilder(emptyState);
+  static empty(): ModalBuilder<readonly []> {
+    return new ModalBuilder<readonly []>(emptyState);
   }
 
   /**
    * Alias for {@link ModalBuilder.empty}.
    */
-  static default(): ModalBuilder {
+  static default(): ModalBuilder<readonly []> {
     return ModalBuilder.empty();
   }
 
   /**
    * Create a `ModalBuilder` from options, an existing builder, or `(customId, title, components?)`.
    */
-  static make(initial?: ModalBuilderInput | ModalBuilder): ModalBuilder;
-  static make(
+  static make(): ModalBuilder<readonly []>;
+  static make<Slots extends ReadonlyArray<BuilderSlot>>(
+    initial: ModalBuilder<Slots>,
+  ): ModalBuilder<Slots>;
+  static make<const Components extends ReadonlyArray<ModalTopLevelComponent> = readonly []>(
+    initial?: BoundedModalBuilderInput<Components> &
+      AssertMaxInitialModalComponentsBrand<Components, BoundedModalBuilderInput<Components>>,
+  ): ModalBuilder<SlotsFromInitialItems<ModalTopLevelComponent, Components, 5>>;
+  static make<const Components extends ReadonlyArray<ModalTopLevelComponent> = readonly []>(
     customId: string,
     title: string,
-    components?: ReadonlyArray<ModalTopLevelComponent>,
-  ): ModalBuilder;
+    components?: Components & AssertMaxInitialModalComponentsBrand<Components, Components>,
+  ): ModalBuilder<SlotsFromInitialItems<ModalTopLevelComponent, Components, 5>>;
   static make(
     initialOrCustomId?: ModalBuilderInput | ModalBuilder | string,
     title?: string,
     components?: ReadonlyArray<ModalTopLevelComponent>,
-  ): ModalBuilder {
+  ): ModalBuilder<ReadonlyArray<BuilderSlot>> {
     return Option.match(Option.fromUndefinedOr(initialOrCustomId), {
       onNone: () => ModalBuilder.empty(),
       onSome: (value) => {
@@ -292,107 +377,133 @@ export class ModalBuilder extends Pipeable.Class {
     });
   }
 
-  private update(patch: Partial<ModalState>): ModalBuilder {
-    return new ModalBuilder({ ...this.#state, ...patch });
+  private update<NextSlots extends ReadonlyArray<BuilderSlot> = Slots>(
+    patch: Partial<ModalState>,
+  ): ModalBuilder<NextSlots> {
+    return new ModalBuilder<NextSlots>({ ...this.#state, ...patch });
+  }
+
+  private appendComponents<NextSlots extends ReadonlyArray<BuilderSlot>>(
+    entries: ReadonlyArray<ModalTopLevelComponent>,
+  ): ModalBuilder<NextSlots> {
+    return this.update<NextSlots>({ components: [...this.#state.components, ...entries] });
   }
 
   /**
    * Return a new `ModalBuilder` with `customId` set.
    */
-  customId(value: string): ModalBuilder {
+  customId(value: string): ModalBuilder<Slots> {
     return this.update({ customId: Option.some(value) });
   }
 
   /**
    * Return a new `ModalBuilder` with `title` set.
    */
-  title(value: string): ModalBuilder {
+  title(value: string): ModalBuilder<Slots> {
     return this.update({ title: Option.some(value) });
   }
 
   /**
-   * Return a new `ModalBuilder` with a V2 `LabelComponent` appended.
+   * Return a new `ModalBuilder` with a V2 `LabelComponent` appended (capped at 5 components).
    */
-  label(component: LabelComponent): ModalBuilder;
-  label(options: LabelOptions): ModalBuilder;
-  label(text: string, component: LabelChildComponent, extras?: LabelExtras): ModalBuilder;
+  label<This extends ModalBuilder<Slots>>(
+    this: This & AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.label">,
+    component: LabelComponent,
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  label<This extends ModalBuilder<Slots>>(
+    this: This & AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.label">,
+    options: LabelOptions,
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  label<This extends ModalBuilder<Slots>>(
+    this: This & AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.label">,
+    text: string,
+    component: LabelChildComponent,
+    extras?: LabelExtras,
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
   label(
     first: string | LabelComponent | LabelOptions,
     component?: LabelChildComponent,
     extras?: LabelExtras,
-  ): ModalBuilder {
-    const resolved: LabelComponent = Predicate.isString(first)
-      ? buildLabel(first, Option.getOrThrow(Option.fromUndefinedOr(component)), extras)
-      : isLabelComponent(first)
-        ? first
-        : buildLabel(first);
-
-    return this.update({ components: [...this.#state.components, resolved] });
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>> {
+    return this.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([
+      resolveLabelComponent(first, component, extras),
+    ]);
   }
 
   /**
    * Return a new `ModalBuilder` with a text input appended (wrapped in a V2 `Label` when
-   * `label` is provided, or a legacy `ModalActionRowComponent` otherwise).
+   * `label` is provided, or a legacy `ModalActionRowComponent` otherwise; capped at 5 components).
    */
-  textInput(input: TextInputComponent | ModalTextInputOptions): ModalBuilder {
-    return this.update({
-      components: [...this.#state.components, toModalTextInputComponent(input)],
-    });
+  textInput<This extends ModalBuilder<Slots>>(
+    this: This & AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.textInput">,
+    input: TextInputComponent | ModalTextInputOptions,
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>> {
+    return this.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([
+      toModalTextInputComponent(input),
+    ]);
   }
 
   /**
-   * Return a new `ModalBuilder` with a `TextDisplayComponent` appended.
+   * Return a new `ModalBuilder` with a `TextDisplayComponent` appended (capped at 5 components).
    */
-  textDisplay(
+  textDisplay<This extends ModalBuilder<Slots>>(
+    this: This & AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.textDisplay">,
     contentOrComponent: string | TextDisplayComponent,
     options?: { readonly id?: number },
-  ): ModalBuilder {
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>> {
     const resolved = Predicate.isString(contentOrComponent)
       ? buildTextDisplay(contentOrComponent, options)
       : contentOrComponent;
 
-    return this.update({ components: [...this.#state.components, resolved] });
+    return this.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([resolved]);
   }
 
   /**
-   * Return a new `ModalBuilder` with a legacy `ModalActionRowComponent` wrapping a text input.
+   * Return a new `ModalBuilder` with a legacy `ModalActionRowComponent` wrapping a text input (capped at 5 components).
    */
-  actionRow(
+  actionRow<This extends ModalBuilder<Slots>>(
+    this: This & AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.actionRow">,
     input: TextInputComponent | Omit<ModalTextInputOptions, "label" | "description" | "labelId">,
-  ): ModalBuilder {
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>> {
     const component = isTextInputComponent(input) ? input : buildTextInput(input);
 
-    return this.update({
-      components: [
-        ...this.#state.components,
-        { type: ComponentType.enums.ActionRow, components: [component] },
-      ],
-    });
+    return this.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([
+      { type: ComponentType.enums.ActionRow, components: [component] },
+    ]);
   }
 
   /**
-   * Return a new `ModalBuilder` with one or more top-level modal components appended.
+   * Return a new `ModalBuilder` with one or more top-level modal components appended (capped at 5 components).
    */
-  addComponents(components: ReadonlyArray<ModalTopLevelComponent>): ModalBuilder;
-  addComponents(...components: ReadonlyArray<ModalTopLevelComponent>): ModalBuilder;
+  addComponents<
+    This extends ModalBuilder<Slots>,
+    const Items extends ReadonlyArray<
+      ModalTopLevelComponent | ReadonlyArray<ModalTopLevelComponent>
+    >,
+  >(
+    this: This &
+      AssertModalCanAppend<
+        Slots,
+        FlattenSlotItems<ModalTopLevelComponent, Items, 5>,
+        "ModalBuilder.addComponents"
+      >,
+    ...components: Items
+  ): ModalBuilder<AppendSlots<Slots, FlattenSlotItems<ModalTopLevelComponent, Items, 5>>>;
   addComponents(
     first?: ModalTopLevelComponent | ReadonlyArray<ModalTopLevelComponent>,
     ...rest: ReadonlyArray<ModalTopLevelComponent>
-  ): ModalBuilder {
+  ): ModalBuilder<ReadonlyArray<BuilderSlot>> {
     return Option.match(Option.fromUndefinedOr(first), {
-      onNone: () => new ModalBuilder(this.#state),
-      onSome: (head) =>
-        this.update({
-          components: [...this.#state.components, ...extractFlatComponents([head, ...rest])],
-        }),
+      onNone: () => new ModalBuilder<ReadonlyArray<BuilderSlot>>(this.#state),
+      onSome: (head) => this.appendComponents(extractFlatComponents([head, ...rest])),
     });
   }
 
   /**
    * Return a new `ModalBuilder` with all components cleared.
    */
-  clearComponents(): ModalBuilder {
-    return this.update({ components: [] });
+  clearComponents(): ModalBuilder<readonly []> {
+    return this.update<readonly []>({ components: [] });
   }
 
   /**
@@ -411,15 +522,10 @@ export class ModalBuilder extends Pipeable.Class {
 
   /**
    * Validate and materialize {@link InteractionModalCallbackData}, throwing {@link ModalValidationError} if invalid.
+   * Requires at least 1 component when statically tracked.
    */
-  build(): InteractionModalCallbackData {
-    const result = this.buildResult();
-
-    if (Result.isFailure(result)) {
-      throw result.failure;
-    }
-
-    return result.success;
+  build(this: ModalBuilder<NonEmptySlots<Slots>>): InteractionModalCallbackData {
+    return unwrapValidation(this.buildResult());
   }
 
   /**
@@ -441,99 +547,152 @@ export class ModalBuilder extends Pipeable.Class {
 
   /**
    * Validate and wrap the modal payload into a {@link ModalResponseBody}, throwing {@link ModalValidationError} if invalid.
+   * Requires at least 1 component when statically tracked.
    */
-  toResponse(): ModalResponseBody {
-    return {
-      type: InteractionCallbackType.enums.Modal,
-      data: this.build(),
-    };
+  toResponse(this: ModalBuilder<NonEmptySlots<Slots>>): ModalResponseBody {
+    return unwrapValidation(this.toResponseResult());
   }
 
   /**
    * Pipeable/data-first setter for {@link ModalBuilder.customId}.
    */
-  static customId(this: void, value: string): (self: ModalBuilder) => ModalBuilder;
-  static customId(this: void, self: ModalBuilder, value: string): ModalBuilder;
   static customId(
     this: void,
-    selfOrValue: ModalBuilder | string,
+    value: string,
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(self: ModalBuilder<Slots>) => ModalBuilder<Slots>;
+  static customId<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    self: ModalBuilder<Slots>,
+    value: string,
+  ): ModalBuilder<Slots>;
+  static customId<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    selfOrValue: ModalBuilder<Slots> | string,
     value?: string,
-  ): ModalBuilder | ((self: ModalBuilder) => ModalBuilder) {
+  ):
+    | ModalBuilder<Slots>
+    | (<S extends ReadonlyArray<BuilderSlot>>(self: ModalBuilder<S>) => ModalBuilder<S>) {
     if (isModalBuilder(selfOrValue)) {
       return selfOrValue.customId(Option.getOrElse(Option.fromUndefinedOr(value), () => ""));
     }
 
-    return (self: ModalBuilder) => self.customId(selfOrValue);
+    return <S extends ReadonlyArray<BuilderSlot>>(self: ModalBuilder<S>): ModalBuilder<S> =>
+      self.customId(selfOrValue);
   }
 
   /**
    * Pipeable/data-first setter for {@link ModalBuilder.title}.
    */
-  static title(this: void, value: string): (self: ModalBuilder) => ModalBuilder;
-  static title(this: void, self: ModalBuilder, value: string): ModalBuilder;
   static title(
     this: void,
-    selfOrValue: ModalBuilder | string,
+    value: string,
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(self: ModalBuilder<Slots>) => ModalBuilder<Slots>;
+  static title<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    self: ModalBuilder<Slots>,
+    value: string,
+  ): ModalBuilder<Slots>;
+  static title<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    selfOrValue: ModalBuilder<Slots> | string,
     value?: string,
-  ): ModalBuilder | ((self: ModalBuilder) => ModalBuilder) {
+  ):
+    | ModalBuilder<Slots>
+    | (<S extends ReadonlyArray<BuilderSlot>>(self: ModalBuilder<S>) => ModalBuilder<S>) {
     if (isModalBuilder(selfOrValue)) {
       return selfOrValue.title(Option.getOrElse(Option.fromUndefinedOr(value), () => ""));
     }
 
-    return (self: ModalBuilder) => self.title(selfOrValue);
+    return <S extends ReadonlyArray<BuilderSlot>>(self: ModalBuilder<S>): ModalBuilder<S> =>
+      self.title(selfOrValue);
   }
 
   /**
    * Pipeable/data-first appender for {@link ModalBuilder.label}.
    */
-  static label(this: void, component: LabelComponent): (self: ModalBuilder) => ModalBuilder;
-  static label(this: void, options: LabelOptions): (self: ModalBuilder) => ModalBuilder;
+  static label(
+    this: void,
+    component: LabelComponent,
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.label">,
+  ) => ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  static label(
+    this: void,
+    options: LabelOptions,
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.label">,
+  ) => ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
   static label(
     this: void,
     text: string,
     component: LabelChildComponent,
     extras?: LabelExtras,
-  ): (self: ModalBuilder) => ModalBuilder;
-  static label(this: void, self: ModalBuilder, component: LabelComponent): ModalBuilder;
-  static label(this: void, self: ModalBuilder, options: LabelOptions): ModalBuilder;
-  static label(
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.label">,
+  ) => ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  static label<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self: ModalBuilder,
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.label">,
+    component: LabelComponent,
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  static label<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.label">,
+    options: LabelOptions,
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  static label<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.label">,
     text: string,
     component: LabelChildComponent,
     extras?: LabelExtras,
-  ): ModalBuilder;
-  static label(
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  static label<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    first: ModalBuilder | string | LabelComponent | LabelOptions,
+    first: ModalBuilder<Slots> | string | LabelComponent | LabelOptions,
     second?: string | LabelComponent | LabelOptions | LabelChildComponent,
     third?: LabelChildComponent | LabelExtras,
     fourth?: LabelExtras,
-  ): ModalBuilder | ((self: ModalBuilder) => ModalBuilder) {
+  ):
+    | ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        self: ModalBuilder<S> &
+          AssertModalCanAppend<S, readonly [BuilderSlot], "ModalBuilder.label">,
+      ) => ModalBuilder<AppendSlots<S, readonly [BuilderSlot]>>) {
     if (isModalBuilder(first)) {
       if (Predicate.isString(second)) {
         const child = Option.getOrThrow(
           Option.fromUndefinedOr(third).pipe(Option.filter(isLabelChildComponent)),
         );
 
-        return first.label(second, child, fourth);
+        return first.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([
+          buildLabel(second, child, fourth),
+        ]);
       }
 
       const resolved = Option.getOrThrow(Option.fromUndefinedOr(second));
 
       if (Predicate.isString(resolved)) {
-        return first;
+        return first.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([]);
       }
 
       if (isLabelComponent(resolved)) {
-        return first.label(resolved);
+        return first.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([resolved]);
       }
 
       if (isLabelOptions(resolved)) {
-        return first.label(resolved);
+        return first.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([
+          buildLabel(resolved),
+        ]);
       }
 
-      return first;
+      return first.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([]);
     }
 
     if (Predicate.isString(first)) {
@@ -552,11 +711,21 @@ export class ModalBuilder extends Pipeable.Class {
         Option.getOrUndefined,
       );
 
-      return (self: ModalBuilder) => self.label(first, child, extras);
+      const entry = buildLabel(first, child, extras);
+
+      return <S extends ReadonlyArray<BuilderSlot>>(
+        self: ModalBuilder<S> &
+          AssertModalCanAppend<S, readonly [BuilderSlot], "ModalBuilder.label">,
+      ): ModalBuilder<AppendSlots<S, readonly [BuilderSlot]>> =>
+        self.appendComponents<AppendSlots<S, readonly [BuilderSlot]>>([entry]);
     }
 
-    return (self: ModalBuilder) =>
-      isLabelComponent(first) ? self.label(first) : self.label(first);
+    const entry = isLabelComponent(first) ? first : buildLabel(first);
+
+    return <S extends ReadonlyArray<BuilderSlot>>(
+      self: ModalBuilder<S> & AssertModalCanAppend<S, readonly [BuilderSlot], "ModalBuilder.label">,
+    ): ModalBuilder<AppendSlots<S, readonly [BuilderSlot]>> =>
+      self.appendComponents<AppendSlots<S, readonly [BuilderSlot]>>([entry]);
   }
 
   /**
@@ -565,22 +734,39 @@ export class ModalBuilder extends Pipeable.Class {
   static textInput(
     this: void,
     input: TextInputComponent | ModalTextInputOptions,
-  ): (self: ModalBuilder) => ModalBuilder;
-  static textInput(
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.textInput">,
+  ) => ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  static textInput<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self: ModalBuilder,
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.textInput">,
     input: TextInputComponent | ModalTextInputOptions,
-  ): ModalBuilder;
-  static textInput(
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  static textInput<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    selfOrInput: ModalBuilder | TextInputComponent | ModalTextInputOptions,
+    selfOrInput: ModalBuilder<Slots> | TextInputComponent | ModalTextInputOptions,
     input?: TextInputComponent | ModalTextInputOptions,
-  ): ModalBuilder | ((self: ModalBuilder) => ModalBuilder) {
+  ):
+    | ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        self: ModalBuilder<S> &
+          AssertModalCanAppend<S, readonly [BuilderSlot], "ModalBuilder.textInput">,
+      ) => ModalBuilder<AppendSlots<S, readonly [BuilderSlot]>>) {
     if (isModalBuilder(selfOrInput)) {
-      return selfOrInput.textInput(Option.getOrThrow(Option.fromUndefinedOr(input)));
+      const entry = toModalTextInputComponent(Option.getOrThrow(Option.fromUndefinedOr(input)));
+
+      return selfOrInput.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([entry]);
     }
 
-    return (self: ModalBuilder) => self.textInput(selfOrInput);
+    const entry = toModalTextInputComponent(selfOrInput);
+
+    return <S extends ReadonlyArray<BuilderSlot>>(
+      self: ModalBuilder<S> &
+        AssertModalCanAppend<S, readonly [BuilderSlot], "ModalBuilder.textInput">,
+    ): ModalBuilder<AppendSlots<S, readonly [BuilderSlot]>> =>
+      self.appendComponents<AppendSlots<S, readonly [BuilderSlot]>>([entry]);
   }
 
   /**
@@ -590,26 +776,37 @@ export class ModalBuilder extends Pipeable.Class {
     this: void,
     contentOrComponent: string | TextDisplayComponent,
     options?: { readonly id?: number },
-  ): (self: ModalBuilder) => ModalBuilder;
-  static textDisplay(
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.textDisplay">,
+  ) => ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  static textDisplay<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self: ModalBuilder,
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.textDisplay">,
     contentOrComponent: string | TextDisplayComponent,
     options?: { readonly id?: number },
-  ): ModalBuilder;
-  static textDisplay(
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  static textDisplay<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    first: ModalBuilder | string | TextDisplayComponent,
+    first: ModalBuilder<Slots> | string | TextDisplayComponent,
     second?: string | TextDisplayComponent | { readonly id?: number },
     third?: { readonly id?: number },
-  ): ModalBuilder | ((self: ModalBuilder) => ModalBuilder) {
+  ):
+    | ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        self: ModalBuilder<S> &
+          AssertModalCanAppend<S, readonly [BuilderSlot], "ModalBuilder.textDisplay">,
+      ) => ModalBuilder<AppendSlots<S, readonly [BuilderSlot]>>) {
     if (isModalBuilder(first)) {
       const content =
         Predicate.isString(second) || (Predicate.isObject(second) && "type" in second)
           ? second
           : "";
 
-      return first.textDisplay(content, third);
+      const resolved = Predicate.isString(content) ? buildTextDisplay(content, third) : content;
+
+      return first.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([resolved]);
     }
 
     const opts = Option.fromUndefinedOr(second).pipe(
@@ -620,7 +817,13 @@ export class ModalBuilder extends Pipeable.Class {
       Option.getOrUndefined,
     );
 
-    return (self: ModalBuilder) => self.textDisplay(first, opts);
+    const resolved = Predicate.isString(first) ? buildTextDisplay(first, opts) : first;
+
+    return <S extends ReadonlyArray<BuilderSlot>>(
+      self: ModalBuilder<S> &
+        AssertModalCanAppend<S, readonly [BuilderSlot], "ModalBuilder.textDisplay">,
+    ): ModalBuilder<AppendSlots<S, readonly [BuilderSlot]>> =>
+      self.appendComponents<AppendSlots<S, readonly [BuilderSlot]>>([resolved]);
   }
 
   /**
@@ -629,63 +832,108 @@ export class ModalBuilder extends Pipeable.Class {
   static actionRow(
     this: void,
     input: TextInputComponent | Omit<ModalTextInputOptions, "label" | "description" | "labelId">,
-  ): (self: ModalBuilder) => ModalBuilder;
-  static actionRow(
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.actionRow">,
+  ) => ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  static actionRow<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self: ModalBuilder,
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<Slots, readonly [BuilderSlot], "ModalBuilder.actionRow">,
     input: TextInputComponent | Omit<ModalTextInputOptions, "label" | "description" | "labelId">,
-  ): ModalBuilder;
-  static actionRow(
+  ): ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>;
+  static actionRow<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
     selfOrInput:
-      | ModalBuilder
+      | ModalBuilder<Slots>
       | TextInputComponent
       | Omit<ModalTextInputOptions, "label" | "description" | "labelId">,
     input?: TextInputComponent | Omit<ModalTextInputOptions, "label" | "description" | "labelId">,
-  ): ModalBuilder | ((self: ModalBuilder) => ModalBuilder) {
+  ):
+    | ModalBuilder<AppendSlots<Slots, readonly [BuilderSlot]>>
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        self: ModalBuilder<S> &
+          AssertModalCanAppend<S, readonly [BuilderSlot], "ModalBuilder.actionRow">,
+      ) => ModalBuilder<AppendSlots<S, readonly [BuilderSlot]>>) {
     if (isModalBuilder(selfOrInput)) {
-      return selfOrInput.actionRow(Option.getOrThrow(Option.fromUndefinedOr(input)));
+      const resolvedInput = Option.getOrThrow(Option.fromUndefinedOr(input));
+
+      const component = isTextInputComponent(resolvedInput)
+        ? resolvedInput
+        : buildTextInput(resolvedInput);
+
+      return selfOrInput.appendComponents<AppendSlots<Slots, readonly [BuilderSlot]>>([
+        { type: ComponentType.enums.ActionRow, components: [component] },
+      ]);
     }
 
-    return (self: ModalBuilder) => self.actionRow(selfOrInput);
+    const component = isTextInputComponent(selfOrInput) ? selfOrInput : buildTextInput(selfOrInput);
+
+    return <S extends ReadonlyArray<BuilderSlot>>(
+      self: ModalBuilder<S> &
+        AssertModalCanAppend<S, readonly [BuilderSlot], "ModalBuilder.actionRow">,
+    ): ModalBuilder<AppendSlots<S, readonly [BuilderSlot]>> =>
+      self.appendComponents<AppendSlots<S, readonly [BuilderSlot]>>([
+        { type: ComponentType.enums.ActionRow, components: [component] },
+      ]);
   }
 
   /**
    * Pipeable/data-first appender for {@link ModalBuilder.addComponents}.
    */
-  static addComponents(
+  static addComponents<
+    const Items extends ReadonlyArray<
+      ModalTopLevelComponent | ReadonlyArray<ModalTopLevelComponent>
+    >,
+  >(
     this: void,
-    components: ReadonlyArray<ModalTopLevelComponent>,
-  ): (self: ModalBuilder) => ModalBuilder;
-  static addComponents(
+    ...components: Items & AssertModalStaticComponents<Items>
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<
+        Slots,
+        FlattenSlotItems<ModalTopLevelComponent, Items, 5>,
+        "ModalBuilder.addComponents"
+      >,
+  ) => ModalBuilder<AppendSlots<Slots, FlattenSlotItems<ModalTopLevelComponent, Items, 5>>>;
+  static addComponents<
+    Slots extends ReadonlyArray<BuilderSlot>,
+    const Items extends ReadonlyArray<
+      ModalTopLevelComponent | ReadonlyArray<ModalTopLevelComponent>
+    >,
+  >(
     this: void,
-    ...components: ReadonlyArray<ModalTopLevelComponent>
-  ): (self: ModalBuilder) => ModalBuilder;
-  static addComponents(
+    self: ModalBuilder<Slots> &
+      AssertModalCanAppend<
+        Slots,
+        FlattenSlotItems<ModalTopLevelComponent, Items, 5>,
+        "ModalBuilder.addComponents"
+      >,
+    ...components: Items
+  ): ModalBuilder<AppendSlots<Slots, FlattenSlotItems<ModalTopLevelComponent, Items, 5>>>;
+  static addComponents<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self: ModalBuilder,
-    components: ReadonlyArray<ModalTopLevelComponent>,
-  ): ModalBuilder;
-  static addComponents(
-    this: void,
-    self: ModalBuilder,
-    ...components: ReadonlyArray<ModalTopLevelComponent>
-  ): ModalBuilder;
-  static addComponents(
-    this: void,
-    first?: ModalBuilder | ModalTopLevelComponent | ReadonlyArray<ModalTopLevelComponent>,
+    first?: ModalBuilder<Slots> | ModalTopLevelComponent | ReadonlyArray<ModalTopLevelComponent>,
     ...rest: Array<ModalTopLevelComponent | ReadonlyArray<ModalTopLevelComponent>>
-  ): ModalBuilder | ((self: ModalBuilder) => ModalBuilder) {
+  ):
+    | ModalBuilder<ReadonlyArray<BuilderSlot>>
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        self: ModalBuilder<S>,
+      ) => ModalBuilder<ReadonlyArray<BuilderSlot>>) {
     if (isModalBuilder(first)) {
-      return first.addComponents(extractFlatComponents(rest));
+      return first.appendComponents(extractFlatComponents(rest));
     }
 
     return Option.match(Option.fromUndefinedOr(first), {
-      onNone: () => (self: ModalBuilder) => new ModalBuilder(self.#state),
+      onNone:
+        () =>
+        <S extends ReadonlyArray<BuilderSlot>>(self: ModalBuilder<S>) =>
+          new ModalBuilder<S>(self.#state),
       onSome: (head) => {
         const normalized = extractFlatComponents([head, ...rest]);
 
-        return (self: ModalBuilder) => self.addComponents(normalized);
+        return <S extends ReadonlyArray<BuilderSlot>>(self: ModalBuilder<S>) =>
+          self.appendComponents(normalized);
       },
     });
   }
@@ -693,14 +941,28 @@ export class ModalBuilder extends Pipeable.Class {
   /**
    * Pipeable/data-first helper for {@link ModalBuilder.clearComponents}.
    */
-  static clearComponents(this: void): (self: ModalBuilder) => ModalBuilder;
-  static clearComponents(this: void, self: ModalBuilder): ModalBuilder;
   static clearComponents(
     this: void,
-    self?: ModalBuilder,
-  ): ModalBuilder | ((builder: ModalBuilder) => ModalBuilder) {
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots>,
+  ) => ModalBuilder<readonly []>;
+  static clearComponents<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    self: ModalBuilder<Slots>,
+  ): ModalBuilder<readonly []>;
+  static clearComponents<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    self?: ModalBuilder<Slots>,
+  ):
+    | ModalBuilder<readonly []>
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        builder: ModalBuilder<S>,
+      ) => ModalBuilder<readonly []>) {
     return Option.match(Option.fromUndefinedOr(self), {
-      onNone: () => (builder: ModalBuilder) => builder.clearComponents(),
+      onNone:
+        () =>
+        <S extends ReadonlyArray<BuilderSlot>>(builder: ModalBuilder<S>) =>
+          builder.clearComponents(),
       onSome: (builder) => builder.clearComponents(),
     });
   }
@@ -708,15 +970,29 @@ export class ModalBuilder extends Pipeable.Class {
   /**
    * Pipeable/data-first helper for {@link ModalBuilder.build}.
    */
-  static build(this: void): (self: ModalBuilder) => InteractionModalCallbackData;
-  static build(this: void, self: ModalBuilder): InteractionModalCallbackData;
   static build(
     this: void,
-    self?: ModalBuilder,
-  ): InteractionModalCallbackData | ((builder: ModalBuilder) => InteractionModalCallbackData) {
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots> & AssertNonEmptyModal<Slots>,
+  ) => InteractionModalCallbackData;
+  static build<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    self: ModalBuilder<Slots> & AssertNonEmptyModal<Slots>,
+  ): InteractionModalCallbackData;
+  static build<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    self?: ModalBuilder<Slots> & AssertNonEmptyModal<Slots>,
+  ):
+    | InteractionModalCallbackData
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        builder: ModalBuilder<S> & AssertNonEmptyModal<S>,
+      ) => InteractionModalCallbackData) {
     return Option.match(Option.fromUndefinedOr(self), {
-      onNone: () => (builder: ModalBuilder) => builder.build(),
-      onSome: (builder) => builder.build(),
+      onNone:
+        () =>
+        <S extends ReadonlyArray<BuilderSlot>>(builder: ModalBuilder<S> & AssertNonEmptyModal<S>) =>
+          unwrapValidation(builder.buildResult()),
+      onSome: (builder) => unwrapValidation(builder.buildResult()),
     });
   }
 
@@ -725,21 +1001,26 @@ export class ModalBuilder extends Pipeable.Class {
    */
   static buildResult(
     this: void,
-  ): (self: ModalBuilder) => Result.Result<InteractionModalCallbackData, ModalValidationError>;
-  static buildResult(
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots>,
+  ) => Result.Result<InteractionModalCallbackData, ModalValidationError>;
+  static buildResult<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self: ModalBuilder,
+    self: ModalBuilder<Slots>,
   ): Result.Result<InteractionModalCallbackData, ModalValidationError>;
-  static buildResult(
+  static buildResult<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self?: ModalBuilder,
+    self?: ModalBuilder<Slots>,
   ):
     | Result.Result<InteractionModalCallbackData, ModalValidationError>
-    | ((
-        builder: ModalBuilder,
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        builder: ModalBuilder<S>,
       ) => Result.Result<InteractionModalCallbackData, ModalValidationError>) {
     return Option.match(Option.fromUndefinedOr(self), {
-      onNone: () => (builder: ModalBuilder) => builder.buildResult(),
+      onNone:
+        () =>
+        <S extends ReadonlyArray<BuilderSlot>>(builder: ModalBuilder<S>) =>
+          builder.buildResult(),
       onSome: (builder) => builder.buildResult(),
     });
   }
@@ -749,21 +1030,26 @@ export class ModalBuilder extends Pipeable.Class {
    */
   static buildEffect(
     this: void,
-  ): (self: ModalBuilder) => Effect.Effect<InteractionModalCallbackData, ModalValidationError>;
-  static buildEffect(
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots>,
+  ) => Effect.Effect<InteractionModalCallbackData, ModalValidationError>;
+  static buildEffect<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self: ModalBuilder,
+    self: ModalBuilder<Slots>,
   ): Effect.Effect<InteractionModalCallbackData, ModalValidationError>;
-  static buildEffect(
+  static buildEffect<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self?: ModalBuilder,
+    self?: ModalBuilder<Slots>,
   ):
     | Effect.Effect<InteractionModalCallbackData, ModalValidationError>
-    | ((
-        builder: ModalBuilder,
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        builder: ModalBuilder<S>,
       ) => Effect.Effect<InteractionModalCallbackData, ModalValidationError>) {
     return Option.match(Option.fromUndefinedOr(self), {
-      onNone: () => (builder: ModalBuilder) => builder.buildEffect(),
+      onNone:
+        () =>
+        <S extends ReadonlyArray<BuilderSlot>>(builder: ModalBuilder<S>) =>
+          builder.buildEffect(),
       onSome: (builder) => builder.buildEffect(),
     });
   }
@@ -771,15 +1057,29 @@ export class ModalBuilder extends Pipeable.Class {
   /**
    * Pipeable/data-first helper for {@link ModalBuilder.toResponse}.
    */
-  static toResponse(this: void): (self: ModalBuilder) => ModalResponseBody;
-  static toResponse(this: void, self: ModalBuilder): ModalResponseBody;
   static toResponse(
     this: void,
-    self?: ModalBuilder,
-  ): ModalResponseBody | ((builder: ModalBuilder) => ModalResponseBody) {
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots> & AssertNonEmptyModal<Slots>,
+  ) => ModalResponseBody;
+  static toResponse<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    self: ModalBuilder<Slots> & AssertNonEmptyModal<Slots>,
+  ): ModalResponseBody;
+  static toResponse<Slots extends ReadonlyArray<BuilderSlot>>(
+    this: void,
+    self?: ModalBuilder<Slots> & AssertNonEmptyModal<Slots>,
+  ):
+    | ModalResponseBody
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        builder: ModalBuilder<S> & AssertNonEmptyModal<S>,
+      ) => ModalResponseBody) {
     return Option.match(Option.fromUndefinedOr(self), {
-      onNone: () => (builder: ModalBuilder) => builder.toResponse(),
-      onSome: (builder) => builder.toResponse(),
+      onNone:
+        () =>
+        <S extends ReadonlyArray<BuilderSlot>>(builder: ModalBuilder<S> & AssertNonEmptyModal<S>) =>
+          unwrapValidation(builder.toResponseResult()),
+      onSome: (builder) => unwrapValidation(builder.toResponseResult()),
     });
   }
 
@@ -788,19 +1088,26 @@ export class ModalBuilder extends Pipeable.Class {
    */
   static toResponseResult(
     this: void,
-  ): (self: ModalBuilder) => Result.Result<ModalResponseBody, ModalValidationError>;
-  static toResponseResult(
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots>,
+  ) => Result.Result<ModalResponseBody, ModalValidationError>;
+  static toResponseResult<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self: ModalBuilder,
+    self: ModalBuilder<Slots>,
   ): Result.Result<ModalResponseBody, ModalValidationError>;
-  static toResponseResult(
+  static toResponseResult<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self?: ModalBuilder,
+    self?: ModalBuilder<Slots>,
   ):
     | Result.Result<ModalResponseBody, ModalValidationError>
-    | ((builder: ModalBuilder) => Result.Result<ModalResponseBody, ModalValidationError>) {
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        builder: ModalBuilder<S>,
+      ) => Result.Result<ModalResponseBody, ModalValidationError>) {
     return Option.match(Option.fromUndefinedOr(self), {
-      onNone: () => (builder: ModalBuilder) => builder.toResponseResult(),
+      onNone:
+        () =>
+        <S extends ReadonlyArray<BuilderSlot>>(builder: ModalBuilder<S>) =>
+          builder.toResponseResult(),
       onSome: (builder) => builder.toResponseResult(),
     });
   }
@@ -810,19 +1117,26 @@ export class ModalBuilder extends Pipeable.Class {
    */
   static toResponseEffect(
     this: void,
-  ): (self: ModalBuilder) => Effect.Effect<ModalResponseBody, ModalValidationError>;
-  static toResponseEffect(
+  ): <Slots extends ReadonlyArray<BuilderSlot>>(
+    self: ModalBuilder<Slots>,
+  ) => Effect.Effect<ModalResponseBody, ModalValidationError>;
+  static toResponseEffect<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self: ModalBuilder,
+    self: ModalBuilder<Slots>,
   ): Effect.Effect<ModalResponseBody, ModalValidationError>;
-  static toResponseEffect(
+  static toResponseEffect<Slots extends ReadonlyArray<BuilderSlot>>(
     this: void,
-    self?: ModalBuilder,
+    self?: ModalBuilder<Slots>,
   ):
     | Effect.Effect<ModalResponseBody, ModalValidationError>
-    | ((builder: ModalBuilder) => Effect.Effect<ModalResponseBody, ModalValidationError>) {
+    | (<S extends ReadonlyArray<BuilderSlot>>(
+        builder: ModalBuilder<S>,
+      ) => Effect.Effect<ModalResponseBody, ModalValidationError>) {
     return Option.match(Option.fromUndefinedOr(self), {
-      onNone: () => (builder: ModalBuilder) => builder.toResponseEffect(),
+      onNone:
+        () =>
+        <S extends ReadonlyArray<BuilderSlot>>(builder: ModalBuilder<S>) =>
+          builder.toResponseEffect(),
       onSome: (builder) => builder.toResponseEffect(),
     });
   }

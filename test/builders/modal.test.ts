@@ -224,9 +224,12 @@ describe("ModalBuilder", () => {
         .build(),
     ).toThrow(ModalValidationError);
 
-    expect(() => ModalBuilder.make("valid_id", "Valid Title").build()).toThrow(
-      ModalValidationError,
-    );
+    const emptyModal = ModalBuilder.make("valid_id", "Valid Title");
+
+    expect(Result.isFailure(emptyModal.buildResult())).toBe(true);
+    expect(() => Effect.runSync(emptyModal.buildEffect())).toThrow(ModalValidationError);
+    expect(Result.isFailure(emptyModal.toResponseResult())).toBe(true);
+    expect(() => Effect.runSync(emptyModal.toResponseEffect())).toThrow(ModalValidationError);
 
     const sixInputs = Array.from({ length: 6 }, (_, i) =>
       Components.label(`Field ${i}`, Components.shortTextInput({ customId: `f${i}` })),
@@ -235,5 +238,59 @@ describe("ModalBuilder", () => {
     expect(() =>
       ModalBuilder.make("valid_id", "Valid Title").addComponents(sixInputs).build(),
     ).toThrow(ModalValidationError);
+  });
+
+  test("enforces compile-time non-empty build and 5-component cap while staying callable via ModalBuilder default", () => {
+    const acceptAnyNonEmptyModal = (builder: ModalBuilder): InteractionModalCallbackData =>
+      builder.build();
+
+    const modal5 = ModalBuilder.make("m5", "Five Components")
+      .textDisplay("1")
+      .textInput({ customId: "t2", label: "Two" })
+      .label("Three", Components.shortTextInput({ customId: "t3" }))
+      .actionRow({ customId: "t4" })
+      .textDisplay("5");
+
+    expect(acceptAnyNonEmptyModal(modal5).components).toHaveLength(5);
+    expect(modal5.clearComponents().textDisplay("Reset").build().components).toHaveLength(1);
+
+    const item = Components.textDisplay("Extra");
+
+    const rejectInvalidModals = () => {
+      // @ts-expect-error - cannot build empty ModalBuilder.empty()
+      ModalBuilder.empty().build();
+      // @ts-expect-error - cannot build empty ModalBuilder.default()
+      ModalBuilder.default().build();
+      // @ts-expect-error - cannot build empty ModalBuilder.make(id, title)
+      ModalBuilder.make("valid_id", "Valid Title").build();
+      // @ts-expect-error - cannot toResponse empty ModalBuilder
+      ModalBuilder.empty().toResponse();
+      // @ts-expect-error - cannot build after clearComponents()
+      modal5.clearComponents().build();
+      // @ts-expect-error - cannot pass empty ModalBuilder into ModalBuilder.build
+      ModalBuilder.build(ModalBuilder.empty());
+      // @ts-expect-error - cannot pass empty ModalBuilder into ModalBuilder.toResponse
+      ModalBuilder.toResponse(ModalBuilder.empty());
+
+      // @ts-expect-error - 6th component via .textInput rejected
+      modal5.textInput({ customId: "t6", label: "Six" });
+      // @ts-expect-error - 6th component via .label rejected
+      modal5.label("Six", Components.shortTextInput({ customId: "t6" }));
+      // @ts-expect-error - 6th component via .textDisplay rejected
+      modal5.textDisplay("6");
+      // @ts-expect-error - 6th component via .actionRow rejected
+      modal5.actionRow({ customId: "t6" });
+      // @ts-expect-error - 6th component via .addComponents rejected
+      modal5.addComponents(item);
+      // @ts-expect-error - 6 components in ModalBuilder.make rejected
+      ModalBuilder.make("m6", "Six", [item, item, item, item, item, item]);
+
+      modal5.pipe(
+        // @ts-expect-error - 6th component via pipeable ModalBuilder.textDisplay rejected
+        ModalBuilder.textDisplay("6"),
+      );
+    };
+
+    void rejectInvalidModals;
   });
 });
