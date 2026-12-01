@@ -1,4 +1,4 @@
-import { Array as Arr, type DateTime, Effect, Option, Stream } from "effect";
+import { Array as Arr, type DateTime, Effect, Option, Order, Result, Stream } from "effect";
 
 import type { AuditLogEntry, AuditLogEntryId, AuditLogEvent } from "@/model/audit-log";
 import { type Channel, type ChannelId, isThreadChannel } from "@/model/channel";
@@ -130,32 +130,25 @@ const paginateCursor = <Item, Cursor, E>(
 const isEndOfCursorPage = <T>(items: ReadonlyArray<T>, pageLimit: number): boolean =>
   items.length === 0 || items.length < pageLimit;
 
+const pickMinId = <Id extends bigint>(ids: Arr.NonEmptyReadonlyArray<Id>): Id =>
+  Arr.min<Id>(Order.BigInt)(ids);
+
+const pickMaxId = <Id extends bigint>(ids: Arr.NonEmptyReadonlyArray<Id>): Id =>
+  Arr.max<Id>(Order.BigInt)(ids);
+
 const boundaryId = <Item, Id extends bigint>(
   items: ReadonlyArray<Item>,
   pickId: (item: Item) => Option.Option<Id>,
-  mode: "min" | "max",
+  select: (ids: Arr.NonEmptyReadonlyArray<Id>) => Id,
 ): Option.Option<Id> => {
-  let best: Option.Option<Id> = Option.none();
+  const ids = Arr.filterMap(items, (item) =>
+    Option.match(pickId(item), {
+      onNone: () => Result.failVoid,
+      onSome: Result.succeed,
+    }),
+  );
 
-  for (const item of items) {
-    const candidate = pickId(item);
-
-    if (Option.isNone(candidate)) {
-      continue;
-    }
-
-    best = Option.match(best, {
-      onNone: () => candidate,
-      onSome: (current) => {
-        const takeCandidate =
-          mode === "min" ? candidate.value < current : candidate.value > current;
-
-        return Option.some(takeCandidate ? candidate.value : current);
-      },
-    });
-  }
-
-  return best;
+  return Arr.isReadonlyArrayNonEmpty(ids) ? Option.some(select(ids)) : Option.none();
 };
 
 /**
@@ -205,11 +198,11 @@ export const paginateChannelMessages = (
       const nextCursor =
         direction === "after"
           ? Option.map(
-              boundaryId(messages, (message) => Option.some(message.id), "max"),
+              boundaryId(messages, (message) => Option.some(message.id), pickMaxId),
               (id) => MessagePagination.After({ id }),
             )
           : Option.map(
-              boundaryId(messages, (message) => Option.some(message.id), "min"),
+              boundaryId(messages, (message) => Option.some(message.id), pickMinId),
               (id) => MessagePagination.Before({ id }),
             );
 
@@ -256,7 +249,7 @@ export const paginateGuildMembers = (
       const nextCursor = boundaryId(
         members,
         (member) => Option.map(Option.fromUndefinedOr(member.user), (user) => user.id),
-        "max",
+        pickMaxId,
       );
 
       return { items: members, nextCursor };
@@ -308,7 +301,7 @@ export const paginateGuildBans = (
       const nextCursor = boundaryId(
         bans,
         (ban) => Option.some(ban.user.id),
-        direction === "before" ? "min" : "max",
+        direction === "before" ? pickMinId : pickMaxId,
       );
 
       return { items: bans, nextCursor };
@@ -388,7 +381,7 @@ export const paginateAuditLog = (
       const nextCursor = boundaryId(
         entries,
         (entry) => Option.some(entry.id),
-        direction === "after" ? "max" : "min",
+        direction === "after" ? pickMaxId : pickMinId,
       );
 
       return { items: entries, nextCursor };
@@ -456,7 +449,7 @@ export const paginateReactions = (
           return stopPage(users);
         }
 
-        const nextCursor = boundaryId(users, (user) => Option.some(user.id), "max");
+        const nextCursor = boundaryId(users, (user) => Option.some(user.id), pickMaxId);
 
         return { items: users, nextCursor };
       },
