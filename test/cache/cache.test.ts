@@ -215,6 +215,7 @@ const launch = (options?: CacheOptions, drivers?: Layer.Layer<DiscordCacheDriver
       handleEvent: () => Effect.void,
       send: () => Effect.void,
       sendForGuild: () => Effect.void,
+      chunkGuild: () => Effect.die("unused"),
       awaitFailure: Effect.never,
     });
 

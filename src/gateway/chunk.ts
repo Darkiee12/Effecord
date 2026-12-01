@@ -19,10 +19,14 @@ import type { GatewaySendError, GatewaySocketError } from "./error";
 
 const DEFAULT_TIMEOUT: Duration.Input = "30 seconds";
 
-export class ChunkGuildTimeoutError extends Schema.TaggedError<ChunkGuildTimeoutError>()(
-  "ChunkGuildTimeoutError",
-  { guildId: GuildId, nonce: Schema.String, timeoutMillis: Schema.Number },
-) {}
+export class ChunkGuildTimeoutError extends Schema.TaggedError<
+  ChunkGuildTimeoutError,
+  { readonly brand: unique symbol }
+>()("ChunkGuildTimeoutError", {
+  guildId: GuildId,
+  nonce: Schema.String,
+  timeoutMillis: Schema.Finite,
+}) {}
 
 interface ChunkGuildBase {
   readonly guildId: GuildId;
@@ -166,3 +170,7 @@ export const makeChunkGuild = (transport: ChunkGuildTransport) =>
         );
       });
   });
+
+export const GuildChunker = {
+  make: makeChunkGuild,
+};

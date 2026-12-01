@@ -225,14 +225,20 @@ describe("HTTP interactions endpoint adapter", () => {
     const { publicKey } = await generateTestKeypair();
     const handler = createInteractionHttpHandler({ publicKey });
 
-    for (const method of ["GET", "PUT", "DELETE", "PATCH"]) {
-      const response = await Effect.runPromise(
-        handler(new Request("https://interactions.effecord.test/discord", { method })),
-      );
-
-      expect(response.status).toBe(405);
-      expect(response.headers.get("Allow")).toBe("POST");
-    }
+    await Effect.runPromise(
+      Effect.forEach(
+        ["GET", "PUT", "DELETE", "PATCH"],
+        (method) =>
+          Effect.map(
+            handler(new Request("https://interactions.effecord.test/discord", { method })),
+            (response) => {
+              expect(response.status).toBe(405);
+              expect(response.headers.get("Allow")).toBe("POST");
+            },
+          ),
+        { discard: true },
+      ),
+    );
   });
 
   test("returns 401 Unauthorized when signature headers are missing, malformed, or invalid", async () => {

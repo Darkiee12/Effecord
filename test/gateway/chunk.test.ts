@@ -61,14 +61,28 @@ const chunkPayload = (
   nonce: string | undefined,
   ids: ReadonlyArray<string>,
   extra: { readonly guildId?: string; readonly notFound?: ReadonlyArray<string> } = {},
-) => ({
-  guild_id: extra.guildId ?? guildId.toString(),
-  members: ids.map(member),
-  chunk_index: index,
-  chunk_count: count,
-  ...(nonce === undefined ? {} : { nonce }),
-  ...(extra.notFound === undefined ? {} : { not_found: extra.notFound }),
-});
+) => {
+  const base = {
+    guild_id: extra.guildId ?? guildId.toString(),
+    members: ids.map(member),
+    chunk_index: index,
+    chunk_count: count,
+  };
+
+  if (nonce !== undefined && extra.notFound !== undefined) {
+    return { ...base, nonce, not_found: extra.notFound };
+  }
+
+  if (nonce !== undefined) {
+    return { ...base, nonce };
+  }
+
+  if (extra.notFound !== undefined) {
+    return { ...base, not_found: extra.notFound };
+  }
+
+  return base;
+};
 
 const decodeEvent = (name: string, payload: Schema.Json) =>
   decodeGatewayEvent(name, payload).pipe(Effect.orDie);
@@ -190,8 +204,12 @@ test("user id requests send user_ids with presences and surface notFound and pre
         op: Op.RequestGuildMembers,
         d: { guildId, userIds, presences: true, nonce: "effecord-0" },
       });
-      expect(command?.op === Op.RequestGuildMembers && Object.hasOwn(command.d, "query")).toBe(false);
-      expect(command?.op === Op.RequestGuildMembers && Object.hasOwn(command.d, "limit")).toBe(false);
+      expect(command?.op === Op.RequestGuildMembers && Object.hasOwn(command.d, "query")).toBe(
+        false,
+      );
+      expect(command?.op === Op.RequestGuildMembers && Object.hasOwn(command.d, "limit")).toBe(
+        false,
+      );
     }),
   );
 });
@@ -232,6 +250,7 @@ test("fails with ChunkGuildTimeoutError when chunks are missing", async () => {
       };
 
       const chunkGuild = yield* makeChunkGuild(transport);
+
       const fiber = yield* chunkGuild({ guildId, timeout: "5 seconds" }).pipe(
         Effect.flip,
         Effect.forkChild,
@@ -243,8 +262,8 @@ test("fails with ChunkGuildTimeoutError when chunks are missing", async () => {
 
       const failure = yield* Fiber.join(fiber);
       expect(failure).toBeInstanceOf(ChunkGuildTimeoutError);
+      expect(failure._tag).toBe("ChunkGuildTimeoutError");
       expect(failure).toMatchObject({
-        _tag: "ChunkGuildTimeoutError",
         guildId,
         nonce: "effecord-0",
         timeoutMillis: 5_000,

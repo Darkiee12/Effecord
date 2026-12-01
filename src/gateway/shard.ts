@@ -30,7 +30,7 @@ import {
   type GatewayUrl,
   type PresenceData,
 } from "@/model/gateway";
-import { makeGatewayDecompressor, type GatewayCompression } from "./compression";
+import { GatewayDecompressor, type GatewayCompression } from "./compression";
 import {
   type GatewayDiscoveryError,
   GatewayFatalClose,
@@ -154,7 +154,7 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
           Effect.catchDefect((cause) => Effect.fail(new GatewaySocketError({ cause }))),
         );
 
-        const decompressor = yield* makeGatewayDecompressor(compression);
+        const decompressor = yield* GatewayDecompressor.make(compression);
         const writer = yield* socket.writer;
         const write = yield* makeWriter(id, writer);
         const hello = yield* Deferred.make<number>();

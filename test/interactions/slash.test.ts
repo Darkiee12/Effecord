@@ -2,10 +2,8 @@ import { describe, expect, expectTypeOf, test } from "bun:test";
 import { Context, Data, Effect, Layer, Option, Predicate, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import { Command, InteractionContextError, InteractionRouter } from "@/interactions/router";
 import {
-  Command,
-  InteractionContextError,
-  InteractionRouter,
   InvalidCommandOptionError,
   MissingCommandOptionError,
   type ResolvedAttachmentOption,
@@ -19,6 +17,7 @@ import { ApplicationId, ApplicationIntegrationType } from "@/model/application";
 import {
   ChannelId,
   type Channel,
+  type ChannelType,
   type DMChannel,
   type GuildMessageChannel,
   KnownChannelType,
@@ -32,7 +31,7 @@ import {
   InteractionContextType,
 } from "@/model/interaction";
 import { AttachmentId } from "@/model/message";
-import { Permission, PermissionFlags } from "@/model/permission";
+import { Permission } from "@/model/permission";
 import { RoleId } from "@/model/role";
 import { type User, UserId } from "@/model/user";
 import { CreateApplicationCommandBody, DISCORD_API_URL, DiscordRest } from "@/rest";
@@ -245,9 +244,13 @@ describe("SlashCommand compile-time option and scope inference", () => {
         // @ts-expect-error - optional string option is not bare string
         const _wrongOpt: string = options.note;
 
+        void _wrongChannel;
+        void _wrongReq;
+        void _wrongOpt;
+
         return Effect.succeed({
           type: InteractionCallbackType.enums.ChannelMessageWithSource,
-          data: { content: `${_wrongChannel}${_wrongReq}${_wrongOpt}` },
+          data: { content: `${ctx.channel.id}:${options.reason}` },
         });
       });
 
@@ -263,9 +266,11 @@ describe("SlashCommand compile-time option and scope inference", () => {
         // @ts-expect-error - DM channel is not a GuildMessageChannel
         const _wrongDmChannel: GuildMessageChannel = ctx.channel;
 
+        void _wrongDmChannel;
+
         return Effect.succeed({
           type: InteractionCallbackType.enums.ChannelMessageWithSource,
-          data: { content: `${_wrongDmChannel}` },
+          data: { content: `${ctx.channel.id}:${options.text}` },
         });
       });
 
@@ -332,8 +337,17 @@ describe("SlashCommand buildDefinition, immutability, and schemas", () => {
     const permissions = new Permission({ bits: 4n });
     const nameLocs = { fr: "bannir" };
     const descLocs = { fr: "Bannir un membre" };
-    const channelTypes = [KnownChannelType.enums.GuildText, KnownChannelType.enums.PublicThread];
-    const contexts = [InteractionContextType.enums.Guild, InteractionContextType.enums.BotDm];
+
+    const channelTypes: Array<ChannelType> = [
+      KnownChannelType.enums.GuildText,
+      KnownChannelType.enums.PublicThread,
+    ];
+
+    const contexts: Array<InteractionContextType> = [
+      InteractionContextType.enums.Guild,
+      InteractionContextType.enums.BotDm,
+    ];
+
     const integrationTypes = [
       ApplicationIntegrationType.enums.GuildInstall,
       ApplicationIntegrationType.enums.UserInstall,
@@ -371,7 +385,7 @@ describe("SlashCommand buildDefinition, immutability, and schemas", () => {
 
     const definition = cmd.buildDefinition();
     const encoded = Schema.encodeSync(CreateApplicationCommandBody)(definition);
-    const roundtripped = Schema.decodeUnknownSync(CreateApplicationCommandBody)(encoded);
+    const roundtripped = Schema.decodeSync(CreateApplicationCommandBody)(encoded);
 
     expect(roundtripped).toEqual(definition);
     expect(encoded).toEqual({
@@ -427,6 +441,7 @@ describe("SlashCommand buildDefinition, immutability, and schemas", () => {
   test("preserves immutability across branched builders and nullable fields", () => {
     const base = SlashCommand.guild("base", "Base command");
     const branchA = base.string("alpha", "Alpha", { required: true }).nsfw();
+
     const branchB = base
       .integer("beta", "Beta")
       .defaultMemberPermissions(null)
@@ -472,23 +487,28 @@ describe("SlashCommand runtime dispatch through InteractionRouter", () => {
               const prefix = yield* ReplyPrefix;
 
               if (opts.reason === "forbidden") {
-                return yield* Effect.fail(new DomainRejection({ reason: "blocked" }));
+                return yield* new DomainRejection({ reason: "blocked" });
               }
 
               const targetUsername = Option.match(opts.target.user, {
                 onNone: () => "missing",
                 onSome: (u) => u.username,
               });
+
               const targetHasMember = Option.isSome(opts.target.member);
+
               const channelName = Option.match(opts.chan.channel, {
                 onNone: () => "unknown",
                 onSome: (c) => Option.getOrElse(Option.fromNullishOr(c.name), () => "unnamed"),
               });
+
               const roleName = Option.match(opts.role.role, {
                 onNone: () => "unknown",
                 onSome: (r) => r.name,
               });
+
               const mentionIsRole = Option.isSome(opts.who.role);
+
               const fileName = Option.match(opts.file.attachment, {
                 onNone: () => "unknown",
                 onSome: (a) => a.filename,
@@ -610,14 +630,16 @@ describe("SlashCommand runtime dispatch through InteractionRouter", () => {
           expect(missingError.optionType).toBe(ApplicationCommandOptionType.enums.String);
         }
 
-        const caughtTag = yield* router.dispatch(decodeInteraction(guildCommandWire("echo", []))).pipe(
-          Effect.catchTag("MissingCommandOptionError", (err) =>
-            Effect.succeed({
-              type: InteractionCallbackType.enums.ChannelMessageWithSource,
-              data: { content: `missing:${err.optionName}` },
-            }),
-          ),
-        );
+        const caughtTag = yield* router
+          .dispatch(decodeInteraction(guildCommandWire("echo", [])))
+          .pipe(
+            Effect.catchTag("MissingCommandOptionError", (err) =>
+              Effect.succeed({
+                type: InteractionCallbackType.enums.ChannelMessageWithSource,
+                data: { content: `missing:${err.optionName}` },
+              }),
+            ),
+          );
 
         expect(caughtTag).toEqual({
           type: InteractionCallbackType.enums.ChannelMessageWithSource,
@@ -738,6 +760,7 @@ describe("SlashCommand runtime dispatch through InteractionRouter", () => {
             guildCommandWire("about", [{ type: 9, name: "subject", value: targetUserWire.id }]),
           ),
         );
+
         const globalInDm = yield* router.dispatch(decodeInteraction(dmCommandWire("about", [])));
 
         expect(globalInGuild).toEqual({
@@ -759,6 +782,7 @@ describe("SlashCommand runtime dispatch through InteractionRouter", () => {
         const http = HttpClient.make((request) =>
           Effect.sync(() => {
             const url = Option.getOrThrow(HttpClientRequest.toUrl(request)).toString();
+
             const body = Predicate.isTagged(request.body, "Uint8Array")
               ? decodeJson(new TextDecoder().decode(request.body.body))
               : null;
@@ -786,14 +810,16 @@ describe("SlashCommand runtime dispatch through InteractionRouter", () => {
           commands: [guildCmd, dmCmd, globalCmd],
         });
 
-        yield* router.syncGlobal(applicationId).pipe(
-          Effect.andThen(router.syncGuild(applicationId, guildId)),
-          Effect.provide(
-            DiscordRest.layer(Redacted.make("bot-token")).pipe(
-              Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+        yield* router
+          .syncGlobal(applicationId)
+          .pipe(
+            Effect.andThen(router.syncGuild(applicationId, guildId)),
+            Effect.provide(
+              DiscordRest.layer(Redacted.make("bot-token")).pipe(
+                Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+              ),
             ),
-          ),
-        );
+          );
 
         expect(requests).toEqual([
           {
@@ -863,14 +889,14 @@ describe("SlashCommand runtime dispatch through InteractionRouter", () => {
       }),
     ));
 
-  test("extracts ChannelId, RoleId, UserId, AttachmentId exact branded types at runtime", () =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        const expectedUser = Schema.decodeSync(UserId)(targetUserWire.id);
-        const expectedChannel = Schema.decodeSync(ChannelId)(guildTextChannelWire.id);
-        const expectedRole = Schema.decodeSync(RoleId)(roleWire.id);
-        const expectedAttachment = Schema.decodeSync(AttachmentId)(attachmentWire.id);
+  test("extracts ChannelId, RoleId, UserId, AttachmentId exact branded types at runtime", () => {
+    const expectedUser = Schema.decodeSync(UserId)(targetUserWire.id);
+    const expectedChannel = Schema.decodeSync(ChannelId)(guildTextChannelWire.id);
+    const expectedRole = Schema.decodeSync(RoleId)(roleWire.id);
+    const expectedAttachment = Schema.decodeSync(AttachmentId)(attachmentWire.id);
 
+    return Effect.runPromise(
+      Effect.gen(function* () {
         const route = SlashCommand.guild("ids", "Verify IDs")
           .user("u", "User", { required: true })
           .channel("c", "Channel", { required: true })
@@ -900,5 +926,6 @@ describe("SlashCommand runtime dispatch through InteractionRouter", () => {
 
         expect(response).toEqual({ type: InteractionCallbackType.enums.Pong });
       }),
-    ));
+    );
+  });
 });

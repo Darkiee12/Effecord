@@ -26,6 +26,7 @@ export const makeCompressor = (
       const encode = (text: string) =>
         Effect.callback<Uint8Array>((resume) => {
           const chunks: Array<Uint8Array> = [];
+
           const onData = (chunk: Uint8Array) => {
             chunks.push(chunk);
           };

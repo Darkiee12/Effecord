@@ -35,8 +35,7 @@ import {
 } from "@/model/interaction";
 import { type AttachmentId, ComponentType, type Message } from "@/model/message";
 import type { RoleId } from "@/model/role";
-import type { User } from "@/model/user";
-import type { UserId } from "@/model/user";
+import type { User, UserId } from "@/model/user";
 import {
   type CreateApplicationCommandBody,
   type CreateInteractionResponseBody,
@@ -593,6 +592,19 @@ export const Command = {
   }),
 };
 
+const buildMessageComponentContext = <Data extends MessageComponentInteractionData>(
+  interaction: MessageComponentInteraction,
+  data: Data,
+) => ({
+  interaction,
+  data,
+  message: interaction.message,
+  user: interactionUser(interaction),
+  channel: Option.fromUndefinedOr(interaction.channel),
+  guildId: Option.fromUndefinedOr(interaction.guildId),
+  member: Option.fromUndefinedOr(interaction.member),
+});
+
 /**
  * Message component route constructors for buttons and select menus.
  */
@@ -609,15 +621,7 @@ export const Component = {
     handle: (interaction) =>
       Match.value(interaction.data).pipe(
         Match.when({ componentType: ComponentType.enums.Button }, (data) =>
-          handler({
-            interaction,
-            data,
-            message: interaction.message,
-            user: interactionUser(interaction),
-            channel: Option.fromUndefinedOr(interaction.channel),
-            guildId: Option.fromUndefinedOr(interaction.guildId),
-            member: Option.fromUndefinedOr(interaction.member),
-          }),
+          handler(buildMessageComponentContext(interaction, data)),
         ),
         Match.orElse(() =>
           Effect.die("Button component route invoked with non-button interaction data"),
@@ -639,17 +643,7 @@ export const Component = {
         Match.when({ componentType: ComponentType.enums.Button }, () =>
           Effect.die("Select component route invoked with button interaction data"),
         ),
-        Match.orElse((data) =>
-          handler({
-            interaction,
-            data,
-            message: interaction.message,
-            user: interactionUser(interaction),
-            channel: Option.fromUndefinedOr(interaction.channel),
-            guildId: Option.fromUndefinedOr(interaction.guildId),
-            member: Option.fromUndefinedOr(interaction.member),
-          }),
-        ),
+        Match.orElse((data) => handler(buildMessageComponentContext(interaction, data))),
       ),
   }),
 };

@@ -68,7 +68,7 @@ const buildSignedMessage = (
 
 const getSubtleCrypto = (): Effect.Effect<SubtleCrypto, InteractionVerificationError> =>
   Effect.fromOption(
-    Option.fromUndefinedOr(globalThis.crypto?.subtle),
+    Option.fromUndefinedOr(globalThis.crypto.subtle),
     () =>
       new InteractionVerificationError({
         reason: "Web Crypto SubtleCrypto is unavailable in this runtime",

@@ -7,10 +7,10 @@ export const GatewayCompression = Schema.Literals(["none", "zlib-stream", "zstd-
 
 export type GatewayCompression = typeof GatewayCompression.Type;
 
-export class GatewayDecompressionError extends Schema.TaggedError<GatewayDecompressionError>()(
-  "GatewayDecompressionError",
-  { cause: Schema.Unknown },
-) {}
+export class GatewayDecompressionError extends Schema.TaggedError<
+  GatewayDecompressionError,
+  { readonly brand: unique symbol }
+>()("GatewayDecompressionError", { cause: Schema.Unknown }) {}
 
 export type GatewayTransportFrame = string | Uint8Array;
 
@@ -33,10 +33,10 @@ const decodeUtf8 = (bytes: Uint8Array) =>
     catch: (cause) => new GatewayDecompressionError({ cause }),
   });
 
-const decodeText = (bytes: Uint8Array) => decodeUtf8(bytes).pipe(Effect.map(Option.some));
+const decodeText = (bytes: Uint8Array) => decodeUtf8(bytes).pipe(Effect.asSome);
 
 const passthrough = (frame: GatewayTransportFrame) =>
-  Predicate.isString(frame) ? Effect.succeed(Option.some(frame)) : decodeText(frame);
+  Predicate.isString(frame) ? Effect.succeedSome(frame) : decodeText(frame);
 
 interface DecompressStream {
   readonly stream: zlib.Inflate | zlib.ZstdDecompress;
@@ -72,27 +72,40 @@ const transform = (compressed: DecompressStream, bytes: Uint8Array) =>
       onNone: () =>
         Effect.callback<Uint8Array, GatewayDecompressionError>((resume) => {
           const chunks: Array<Uint8Array> = [];
+          let settled = false;
+
           const onData = (chunk: Uint8Array) => {
             chunks.push(chunk);
           };
-          const onError = (cause: Error) => {
-            cleanup();
-            resume(Effect.fail(new GatewayDecompressionError({ cause })));
-          };
+
           const cleanup = () => {
             compressed.stream.off("data", onData);
             compressed.stream.off("error", onError);
+          };
+
+          const onError = (cause: Error) => {
+            if (settled) return;
+
+            settled = true;
+            cleanup();
+            resume(Effect.fail(new GatewayDecompressionError({ cause })));
           };
 
           compressed.stream.on("data", onData);
           compressed.stream.on("error", onError);
           compressed.stream.write(bytes);
           compressed.stream.flush(compressed.flush, () => {
+            if (settled) return;
+
+            settled = true;
             cleanup();
             resume(Effect.succeed(Buffer.concat(chunks)));
           });
 
-          return Effect.sync(cleanup);
+          return Effect.sync(() => {
+            settled = true;
+            cleanup();
+          });
         }),
     }),
   );
@@ -101,21 +114,26 @@ const endsWithSyncFlush = (tail: Uint8Array) =>
   tail.length === SYNC_FLUSH_SUFFIX.length &&
   SYNC_FLUSH_SUFFIX.every((byte, index) => tail[index] === byte);
 
+const nextTail = (previous: Uint8Array, frame: Uint8Array) =>
+  frame.length >= SYNC_FLUSH_SUFFIX.length
+    ? frame.subarray(-SYNC_FLUSH_SUFFIX.length)
+    : Buffer.concat([previous, frame]).subarray(-SYNC_FLUSH_SUFFIX.length);
+
 const makeZlibStream = Effect.gen(function* () {
   const inflate = yield* openTransform(() => zlib.createInflate(), zlib.constants.Z_SYNC_FLUSH);
   let pending: Array<Uint8Array> = [];
   let tail: Uint8Array = new Uint8Array();
 
-  const decode = (frame: GatewayTransportFrame) => {
-    if (Predicate.isString(frame)) return Effect.succeed(Option.some(frame));
+  const decode: GatewayDecompressor["decode"] = (frame) => {
+    if (Predicate.isString(frame)) return Effect.succeedSome(frame);
 
-    return Effect.suspend(() => {
-      if (frame.length === 0) return Effect.succeed(Option.none<string>());
+    return Effect.suspend((): Effect.Effect<Option.Option<string>, GatewayDecompressionError> => {
+      if (frame.length === 0) return Effect.succeedNone;
 
       pending.push(frame);
-      tail = Buffer.concat([tail, frame]).subarray(-SYNC_FLUSH_SUFFIX.length);
+      tail = nextTail(tail, frame);
 
-      if (!endsWithSyncFlush(tail)) return Effect.succeed(Option.none<string>());
+      if (!endsWithSyncFlush(tail)) return Effect.succeedNone;
 
       const payload = Buffer.concat(pending);
       pending = [];
@@ -129,14 +147,11 @@ const makeZlibStream = Effect.gen(function* () {
 });
 
 const makeZstdStream = Effect.gen(function* () {
-  const zstd = yield* openTransform(
-    () => zlib.createZstdDecompress(),
-    zlib.constants.ZSTD_e_flush,
-  );
+  const zstd = yield* openTransform(() => zlib.createZstdDecompress(), zlib.constants.Z_SYNC_FLUSH);
 
   const decode = (frame: GatewayTransportFrame) =>
     Predicate.isString(frame)
-      ? Effect.succeed(Option.some(frame))
+      ? Effect.succeedSome(frame)
       : transform(zstd, frame).pipe(Effect.flatMap(decodeText));
 
   return { decode } satisfies GatewayDecompressor;
@@ -156,3 +171,7 @@ export const makeGatewayDecompressor = (
     Match.when("zstd-stream", () => makeZstdStream),
     Match.exhaustive,
   );
+
+export const GatewayDecompressor = {
+  make: makeGatewayDecompressor,
+};

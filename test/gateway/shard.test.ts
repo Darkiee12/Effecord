@@ -399,7 +399,9 @@ test.each(["zlib-stream", "zstd-stream"] as const)(
           yield* first.receiveFrame(frame);
         }
 
-        expect(yield* Queue.take(events)).toMatchObject({ _tag: "UnknownEvent", eventName: "FUTURE" });
+        const future = yield* Queue.take(events);
+        expect(future._tag).toBe("UnknownEvent");
+        expect(future).toMatchObject({ eventName: "FUTURE" });
 
         yield* first.receiveFrame(
           yield* firstCompressor.encode(JSON.stringify({ op: Op.Reconnect, d: null })),
@@ -408,7 +410,9 @@ test.each(["zlib-stream", "zstd-stream"] as const)(
         expect(yield* Queue.take(first.sent)).toBeInstanceOf(Socket.CloseEvent);
         yield* first.closed;
         const second = yield* Queue.take(connections);
-        expect(second.url).toBe(`${gatewayReady.resume_gateway_url}${gatewayQuery}&compress=${kind}`);
+        expect(second.url).toBe(
+          `${gatewayReady.resume_gateway_url}${gatewayQuery}&compress=${kind}`,
+        );
 
         const secondCompressor = yield* makeCompressor(kind);
         yield* second.receiveFrame(yield* secondCompressor.encode(JSON.stringify(hello)));

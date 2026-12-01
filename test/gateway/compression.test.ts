@@ -60,9 +60,7 @@ test("formatGatewayUrl keeps resume URL paths and replaces stale query parameter
     "wss://resume.discord.test/shard?v=10&encoding=json&compress=zlib-stream",
   );
 
-  expect(formatGatewayUrl(resume)).toBe(
-    "wss://resume.discord.test/shard?v=10&encoding=json&compress=zstd-stream",
-  );
+  expect(formatGatewayUrl(resume)).toBe("wss://resume.discord.test/shard?v=10&encoding=json");
 });
 
 test("none passes text through and decodes binary frames as UTF-8", async () => {
@@ -222,7 +220,11 @@ test("zstd-stream rejects corrupt bytes and stays failed", async () => {
   await run(
     Effect.gen(function* () {
       const decompressor = yield* makeGatewayDecompressor("zstd-stream");
-      const failure = yield* decompressor.decode(Uint8Array.of(0xde, 0xad, 0xbe, 0xef)).pipe(Effect.flip);
+
+      const failure = yield* decompressor
+        .decode(Uint8Array.of(0xde, 0xad, 0xbe, 0xef))
+        .pipe(Effect.flip);
+
       expect(failure).toBeInstanceOf(GatewayDecompressionError);
 
       const compressor = yield* makeCompressor("zstd-stream");
@@ -245,14 +247,14 @@ test.each(kinds)("%s reconnect gets a fresh decompressor bound to its own scope"
             const first = yield* compressor.encode(messages[attempt] ?? "");
             const second = yield* compressor.encode(messages[2] ?? "");
 
-            return [
-              yield* decompressor.decode(first),
-              yield* decompressor.decode(second),
-            ] as const;
+            return [yield* decompressor.decode(first), yield* decompressor.decode(second)] as const;
           }),
         );
 
-        expect(text).toEqual([Option.some(messages[attempt] ?? ""), Option.some(messages[2] ?? "")]);
+        expect(text).toEqual([
+          Option.some(messages[attempt] ?? ""),
+          Option.some(messages[2] ?? ""),
+        ]);
       }
     }),
   );

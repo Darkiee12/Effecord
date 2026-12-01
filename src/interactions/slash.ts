@@ -462,74 +462,81 @@ type LeafOptionParser<Value> = (
   optionName: string,
 ) => Effect.Effect<Value, InvalidCommandOptionError>;
 
+const failOptionMismatch = (
+  data: ChatInputCommandInteractionData,
+  optionName: string,
+  expectedType: ApplicationCommandOptionType,
+  actualType: ApplicationCommandOptionType,
+) => Effect.fail(typeMismatchError(data.name, optionName, expectedType, actualType));
+
+const parseNumericValue = (
+  data: ChatInputCommandInteractionData,
+  optionName: string,
+  expectedType: ApplicationCommandOptionType,
+  actualType: ApplicationCommandOptionType,
+  value: number | string,
+  reason: string,
+): Effect.Effect<number, InvalidCommandOptionError> =>
+  Predicate.isNumber(value)
+    ? Effect.succeed(value)
+    : Effect.fail(
+        new InvalidCommandOptionError({
+          commandName: data.name,
+          optionName,
+          expectedType,
+          actualType,
+          reason,
+        }),
+      );
+
+const resolveEntry = <A>(
+  data: ChatInputCommandInteractionData,
+  id: bigint,
+  select: (resolved: ResolvedData) => Option.Option<Record.ReadonlyRecord<string, A>>,
+): Option.Option<A> =>
+  lookupResolved(Option.flatMap(Option.fromUndefinedOr(data.resolved), select), id);
+
 const parseStringOption: LeafOptionParser<string> = (option, data, optionName) =>
   Match.value(option).pipe(
     Match.when({ type: ApplicationCommandOptionType.enums.String }, (opt) =>
       Effect.succeed(opt.value),
     ),
     Match.orElse((other) =>
-      Effect.fail(
-        typeMismatchError(
-          data.name,
-          optionName,
-          ApplicationCommandOptionType.enums.String,
-          other.type,
-        ),
-      ),
+      failOptionMismatch(data, optionName, ApplicationCommandOptionType.enums.String, other.type),
     ),
   );
 
 const parseIntegerOption: LeafOptionParser<number> = (option, data, optionName) =>
   Match.value(option).pipe(
     Match.when({ type: ApplicationCommandOptionType.enums.Integer }, (opt) =>
-      Predicate.isNumber(opt.value)
-        ? Effect.succeed(opt.value)
-        : Effect.fail(
-            new InvalidCommandOptionError({
-              commandName: data.name,
-              optionName,
-              expectedType: ApplicationCommandOptionType.enums.Integer,
-              actualType: opt.type,
-              reason: "Expected integer option value to be a number",
-            }),
-          ),
+      parseNumericValue(
+        data,
+        optionName,
+        ApplicationCommandOptionType.enums.Integer,
+        opt.type,
+        opt.value,
+        "Expected integer option value to be a number",
+      ),
     ),
     Match.orElse((other) =>
-      Effect.fail(
-        typeMismatchError(
-          data.name,
-          optionName,
-          ApplicationCommandOptionType.enums.Integer,
-          other.type,
-        ),
-      ),
+      failOptionMismatch(data, optionName, ApplicationCommandOptionType.enums.Integer, other.type),
     ),
   );
 
 const parseNumberOption: LeafOptionParser<number> = (option, data, optionName) =>
   Match.value(option).pipe(
     Match.when({ type: ApplicationCommandOptionType.enums.Number }, (opt) =>
-      Predicate.isNumber(opt.value)
-        ? Effect.succeed(opt.value)
-        : Effect.fail(
-            new InvalidCommandOptionError({
-              commandName: data.name,
-              optionName,
-              expectedType: ApplicationCommandOptionType.enums.Number,
-              actualType: opt.type,
-              reason: "Expected number option value to be a number",
-            }),
-          ),
+      parseNumericValue(
+        data,
+        optionName,
+        ApplicationCommandOptionType.enums.Number,
+        opt.type,
+        opt.value,
+        "Expected number option value to be a number",
+      ),
     ),
     Match.orElse((other) =>
-      Effect.fail(
-        typeMismatchError(
-          data.name,
-          optionName,
-          ApplicationCommandOptionType.enums.Number,
-          other.type,
-        ),
-      ),
+      failOptionMismatch(data, optionName, ApplicationCommandOptionType.enums.Number, other.type),
     ),
   );
 
@@ -539,14 +546,7 @@ const parseBooleanOption: LeafOptionParser<boolean> = (option, data, optionName)
       Effect.succeed(opt.value),
     ),
     Match.orElse((other) =>
-      Effect.fail(
-        typeMismatchError(
-          data.name,
-          optionName,
-          ApplicationCommandOptionType.enums.Boolean,
-          other.type,
-        ),
-      ),
+      failOptionMismatch(data, optionName, ApplicationCommandOptionType.enums.Boolean, other.type),
     ),
   );
 
@@ -559,14 +559,7 @@ const parseUserOption: LeafOptionParser<ResolvedUserOption> = (option, data, opt
       }),
     ),
     Match.orElse((other) =>
-      Effect.fail(
-        typeMismatchError(
-          data.name,
-          optionName,
-          ApplicationCommandOptionType.enums.User,
-          other.type,
-        ),
-      ),
+      failOptionMismatch(data, optionName, ApplicationCommandOptionType.enums.User, other.type),
     ),
   );
 
@@ -575,23 +568,13 @@ const parseChannelOption: LeafOptionParser<ResolvedChannelOption> = (option, dat
     Match.when({ type: ApplicationCommandOptionType.enums.Channel }, (opt) =>
       Effect.succeed({
         id: opt.value,
-        channel: lookupResolved(
-          Option.flatMap(Option.fromUndefinedOr(data.resolved), (resolved) =>
-            Option.fromUndefinedOr(resolved.channels),
-          ),
-          opt.value,
+        channel: resolveEntry(data, opt.value, (resolved) =>
+          Option.fromUndefinedOr(resolved.channels),
         ),
       }),
     ),
     Match.orElse((other) =>
-      Effect.fail(
-        typeMismatchError(
-          data.name,
-          optionName,
-          ApplicationCommandOptionType.enums.Channel,
-          other.type,
-        ),
-      ),
+      failOptionMismatch(data, optionName, ApplicationCommandOptionType.enums.Channel, other.type),
     ),
   );
 
@@ -604,14 +587,7 @@ const parseRoleOption: LeafOptionParser<ResolvedRoleOption> = (option, data, opt
       }),
     ),
     Match.orElse((other) =>
-      Effect.fail(
-        typeMismatchError(
-          data.name,
-          optionName,
-          ApplicationCommandOptionType.enums.Role,
-          other.type,
-        ),
-      ),
+      failOptionMismatch(data, optionName, ApplicationCommandOptionType.enums.Role, other.type),
     ),
   );
 
@@ -631,13 +607,11 @@ const parseMentionableOption: LeafOptionParser<ResolvedMentionableOption> = (
       });
     }),
     Match.orElse((other) =>
-      Effect.fail(
-        typeMismatchError(
-          data.name,
-          optionName,
-          ApplicationCommandOptionType.enums.Mentionable,
-          other.type,
-        ),
+      failOptionMismatch(
+        data,
+        optionName,
+        ApplicationCommandOptionType.enums.Mentionable,
+        other.type,
       ),
     ),
   );
@@ -651,22 +625,17 @@ const parseAttachmentOption: LeafOptionParser<ResolvedAttachmentOption> = (
     Match.when({ type: ApplicationCommandOptionType.enums.Attachment }, (opt) =>
       Effect.succeed({
         id: opt.value,
-        attachment: lookupResolved(
-          Option.flatMap(Option.fromUndefinedOr(data.resolved), (resolved) =>
-            Option.fromUndefinedOr(resolved.attachments),
-          ),
-          opt.value,
+        attachment: resolveEntry(data, opt.value, (resolved) =>
+          Option.fromUndefinedOr(resolved.attachments),
         ),
       }),
     ),
     Match.orElse((other) =>
-      Effect.fail(
-        typeMismatchError(
-          data.name,
-          optionName,
-          ApplicationCommandOptionType.enums.Attachment,
-          other.type,
-        ),
+      failOptionMismatch(
+        data,
+        optionName,
+        ApplicationCommandOptionType.enums.Attachment,
+        other.type,
       ),
     ),
   );

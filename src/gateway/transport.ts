@@ -38,7 +38,11 @@ export const formatGatewayUrl = (
   url.searchParams.set("v", "10");
   url.searchParams.set("encoding", "json");
 
-  if (compression !== "none") url.searchParams.set("compress", compression);
+  if (compression === "none") {
+    url.searchParams.delete("compress");
+  } else {
+    url.searchParams.set("compress", compression);
+  }
 
   return url.href;
 };
