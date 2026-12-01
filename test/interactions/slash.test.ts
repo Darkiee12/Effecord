@@ -2,16 +2,28 @@ import { describe, expect, expectTypeOf, test } from "bun:test";
 import { Context, Data, Effect, Layer, Option, Predicate, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { Command, InteractionContextError, InteractionRouter } from "@/interactions/router";
+import {
+  Command,
+  type CommandRoute,
+  InteractionContextError,
+  InteractionRouter,
+} from "@/interactions/router";
 import {
   InvalidCommandOptionError,
   MissingCommandOptionError,
+  type OptionSlot,
   type ResolvedAttachmentOption,
   type ResolvedChannelOption,
   type ResolvedMentionableOption,
   type ResolvedRoleOption,
   type ResolvedUserOption,
   SlashCommand,
+  type SlashCommandOptionError,
+  SlashCommandRouter,
+  type SlashCommandRouterError,
+  SlashSubcommand,
+  SlashSubcommandGroup,
+  UnknownSubcommandError,
 } from "@/interactions/slash";
 import { ApplicationId, ApplicationIntegrationType } from "@/model/application";
 import {
@@ -928,4 +940,766 @@ describe("SlashCommand runtime dispatch through InteractionRouter", () => {
       }),
     );
   });
+});
+
+class SecondaryAudit extends Context.Service<SecondaryAudit, string>()("test/SecondaryAudit") {}
+
+class GroupPolicyError extends Data.TaggedError("GroupPolicyError")<{
+  readonly code: string;
+}> {}
+
+describe("SlashSubcommand, SlashSubcommandGroup, and SlashCommandRouter compile-time checks", () => {
+  test("infers distinct per-subcommand option maps, narrows scope contexts, and accumulates covariant E and R", () => {
+    expectTypeOf<OptionSlot>().toEqualTypeOf<0>();
+
+    const groupRename = SlashSubcommand.make<"guild">("target-name", "Rename target")
+      .string("target", "New name", { required: true })
+      .boolean("announce", "Announce rename")
+      .number("score", "Score")
+      .channel("log", "Log channel")
+      .role("badge", "Badge")
+      .mentionable("cc", "Notify")
+      .attachment("proof", "Proof")
+      .handle((ctx, opts) => {
+        expectTypeOf(ctx.channel).toEqualTypeOf<GuildMessageChannel>();
+        expectTypeOf(opts.target).toEqualTypeOf<string>();
+        expectTypeOf(opts.announce).toEqualTypeOf<Option.Option<boolean>>();
+        expectTypeOf(opts.score).toEqualTypeOf<Option.Option<number>>();
+        expectTypeOf(opts.log).toEqualTypeOf<Option.Option<ResolvedChannelOption>>();
+        expectTypeOf(opts.badge).toEqualTypeOf<Option.Option<ResolvedRoleOption>>();
+        expectTypeOf(opts.cc).toEqualTypeOf<Option.Option<ResolvedMentionableOption>>();
+        expectTypeOf(opts.proof).toEqualTypeOf<Option.Option<ResolvedAttachmentOption>>();
+
+        return Effect.gen(function* () {
+          const audit = yield* SecondaryAudit;
+
+          if (opts.target === "forbidden") {
+            return yield* new GroupPolicyError({ code: "RENAME_BLOCKED" });
+          }
+
+          return {
+            type: InteractionCallbackType.enums.ChannelMessageWithSource,
+            data: { content: `${audit}:${opts.target}` },
+          };
+        });
+      });
+
+    const usersGroup = SlashSubcommandGroup.make("users", "User operations").subcommand(
+      groupRename,
+    );
+
+    const adminRouter = SlashCommand.guild("admin", "Admin tools")
+      .subcommand(
+        SlashSubcommand.make("ban", "Ban a member")
+          .user("target", "Member to ban", { required: true })
+          .string("reason", "Reason")
+          .integer("days", "Message delete days", { minValue: 0, maxValue: 7 })
+          .handle((ctx, opts) => {
+            expectTypeOf(ctx.channel).toEqualTypeOf<GuildMessageChannel>();
+            expectTypeOf(ctx.guildId).toEqualTypeOf<GuildId>();
+            expectTypeOf(opts.target).toEqualTypeOf<ResolvedUserOption>();
+            expectTypeOf(opts.reason).toEqualTypeOf<Option.Option<string>>();
+            expectTypeOf(opts.days).toEqualTypeOf<Option.Option<number>>();
+
+            // @ts-expect-error - guild subcommand channel cannot be narrowed to DMChannel
+            const _wrongChannel: DMChannel = ctx.channel;
+            // @ts-expect-error - nonexistent option key must fail compile check
+            void opts.nonexistent;
+            // @ts-expect-error - target is ResolvedUserOption, not string
+            const _wrongTarget: string = opts.target;
+
+            void _wrongChannel;
+            void _wrongTarget;
+
+            return Effect.gen(function* () {
+              const prefix = yield* ReplyPrefix;
+
+              if (Option.isSome(opts.reason) && opts.reason.value === "reject") {
+                return yield* new DomainRejection({ reason: "ban-rejected" });
+              }
+
+              return {
+                type: InteractionCallbackType.enums.ChannelMessageWithSource,
+                data: { content: `${prefix}:${String(opts.target.id)}` },
+              };
+            });
+          }),
+      )
+      .subcommandGroup(usersGroup);
+
+    const route = adminRouter.build();
+
+    expectTypeOf(adminRouter).toEqualTypeOf<
+      SlashCommandRouter<
+        "guild",
+        DomainRejection | GroupPolicyError,
+        ReplyPrefix | SecondaryAudit,
+        readonly [0, 0]
+      >
+    >();
+    expectTypeOf<SlashCommandOptionError>().toExtend<SlashCommandRouterError>();
+    expectTypeOf(route).toEqualTypeOf<
+      CommandRoute<
+        SlashCommandRouterError | InteractionContextError | DomainRejection | GroupPolicyError,
+        ReplyPrefix | SecondaryAudit
+      >
+    >();
+
+    const dmRouter = SlashCommand.dm("inbox", "DM tools")
+      .pipe(
+        SlashCommand.nsfw(false),
+        SlashCommand.subcommand(
+          SlashSubcommand.make("read", "Read message")
+            .string("id", "Message ID", { required: true })
+            .handle((ctx, opts) => {
+              expectTypeOf(ctx.channel).toEqualTypeOf<DMChannel>();
+              expectTypeOf(opts.id).toEqualTypeOf<string>();
+
+              // @ts-expect-error - DM subcommand context has no guildId
+              void ctx.guildId;
+
+              return Effect.succeed({
+                type: InteractionCallbackType.enums.ChannelMessageWithSource,
+                data: { content: opts.id },
+              });
+            }),
+        ),
+      )
+      .build();
+
+    const globalRouter = SlashCommand.global("meta", "Metadata")
+      .subcommandGroup(
+        SlashSubcommandGroup.make("inspect", "Inspect metadata").subcommand(
+          SlashSubcommand.make("info", "Info").handle((ctx, opts) => {
+            expectTypeOf(ctx.channel).toEqualTypeOf<Option.Option<Channel>>();
+            expectTypeOf(ctx.guildId).toEqualTypeOf<Option.Option<GuildId>>();
+            expectTypeOf(opts).toEqualTypeOf<Record<never, never>>();
+
+            return Effect.succeed({ type: InteractionCallbackType.enums.Pong });
+          }),
+        ),
+      )
+      .build();
+
+    expect(dmRouter.scope).toBe("dm");
+    expect(globalRouter.scope).toBe("global");
+    expect(route.scope).toBe("guild");
+  });
+
+  test("rejects mixing leaf options with subcommands, scope mismatches, empty groups, and >25 entries at compile time", () => {
+    const guildSub = SlashSubcommand.make("ping", "Ping").handle<"guild">(() =>
+      Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+    );
+
+    const dmSub = SlashSubcommand.make("dm-ping", "DM Ping").handle<"dm">(() =>
+      Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+    );
+
+    const globalSub = SlashSubcommand.make("global-ping", "Global Ping").handle<"global">(() =>
+      Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+    );
+
+    const guildGroup = SlashSubcommandGroup.make("grp", "Group").subcommand(guildSub);
+    const dmGroup = SlashSubcommandGroup.make("dm-grp", "DM Group").subcommand(dmSub);
+    const emptyGroup = SlashSubcommandGroup.make("empty", "Empty");
+
+    const routerA = SlashCommand.guild("bad4", "Bad").subcommand(guildSub);
+    const routerB = SlashCommand.guild("bad5", "Bad").subcommandGroup(guildGroup);
+
+    // @ts-expect-error - cannot add leaf option after transitioning to SlashCommandRouter
+    void routerA.string;
+    // @ts-expect-error - cannot add leaf option after transitioning via subcommandGroup
+    void routerB.boolean;
+
+    expectTypeOf<"string" extends keyof typeof routerA ? true : false>().toEqualTypeOf<false>();
+    expectTypeOf<"boolean" extends keyof typeof routerB ? true : false>().toEqualTypeOf<false>();
+
+    const compileRejections = () => {
+      // @ts-expect-error - cannot call .subcommand() after adding a leaf option
+      SlashCommand.guild("bad1", "Bad").string("x", "X").subcommand(guildSub);
+
+      // @ts-expect-error - cannot call .subcommandGroup() after adding a leaf option
+      SlashCommand.guild("bad2", "Bad").integer("n", "N").subcommandGroup(guildGroup);
+
+      const optionBearing = SlashCommand.guild("bad3", "Bad").string("x", "X");
+
+      // @ts-expect-error - cannot pipe SlashCommand.subcommand() after leaf option
+      optionBearing.pipe(SlashCommand.subcommand(guildSub));
+
+      // @ts-expect-error - cannot pipe SlashCommand.string onto SlashCommandRouter
+      routerA.pipe(SlashCommand.string("x", "X"));
+
+      // @ts-expect-error - cannot mount empty SlashSubcommandGroupDraft without subcommands
+      SlashCommand.guild("bad6", "Bad").subcommandGroup(emptyGroup);
+
+      // @ts-expect-error - cannot mount DM subcommand on guild SlashCommand
+      SlashCommand.guild("bad7", "Bad").subcommand(dmSub);
+
+      // @ts-expect-error - cannot mount global subcommand on guild SlashCommand
+      SlashCommand.guild("bad8", "Bad").subcommand(globalSub);
+
+      // @ts-expect-error - cannot mount guild subcommand on DM SlashCommand
+      SlashCommand.dm("bad9", "Bad").subcommand(guildSub);
+
+      // @ts-expect-error - cannot mount DM group on guild SlashCommand
+      SlashCommand.guild("bad10", "Bad").subcommandGroup(dmGroup);
+
+      // @ts-expect-error - cannot mix DM subcommand into guild SlashSubcommandGroup
+      guildGroup.subcommand(dmSub);
+
+      // @ts-expect-error - cannot mix DM subcommand into guild SlashCommandRouter
+      SlashCommand.guild("bad11", "Bad").subcommand(guildSub).subcommand(dmSub);
+
+      // @ts-expect-error - bound SlashSubcommand.make<"guild"> rejects .handle<"dm">
+      SlashSubcommand.make<"guild">("locked", "Locked").handle<"dm">(() =>
+        Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+      );
+    };
+
+    void compileRejections;
+
+    const sub25 = SlashSubcommand.make("many-opts", "25 options")
+      .string("o1", "d")
+      .string("o2", "d")
+      .string("o3", "d")
+      .string("o4", "d")
+      .string("o5", "d")
+      .string("o6", "d")
+      .string("o7", "d")
+      .string("o8", "d")
+      .string("o9", "d")
+      .string("o10", "d")
+      .string("o11", "d")
+      .string("o12", "d")
+      .string("o13", "d")
+      .string("o14", "d")
+      .string("o15", "d")
+      .string("o16", "d")
+      .string("o17", "d")
+      .string("o18", "d")
+      .string("o19", "d")
+      .string("o20", "d")
+      .string("o21", "d")
+      .string("o22", "d")
+      .string("o23", "d")
+      .string("o24", "d")
+      .string("o25", "d");
+
+    // @ts-expect-error - 26th option on SlashSubcommand must fail compile check
+    sub25.string("o26", "d");
+
+    const cmd25 = SlashCommand.guild("many-cmd-opts", "25 options")
+      .integer("o1", "d")
+      .integer("o2", "d")
+      .integer("o3", "d")
+      .integer("o4", "d")
+      .integer("o5", "d")
+      .integer("o6", "d")
+      .integer("o7", "d")
+      .integer("o8", "d")
+      .integer("o9", "d")
+      .integer("o10", "d")
+      .integer("o11", "d")
+      .integer("o12", "d")
+      .integer("o13", "d")
+      .integer("o14", "d")
+      .integer("o15", "d")
+      .integer("o16", "d")
+      .integer("o17", "d")
+      .integer("o18", "d")
+      .integer("o19", "d")
+      .integer("o20", "d")
+      .integer("o21", "d")
+      .integer("o22", "d")
+      .integer("o23", "d")
+      .integer("o24", "d")
+      .integer("o25", "d");
+
+    // @ts-expect-error - 26th option on SlashCommand must fail compile check
+    cmd25.integer("o26", "d");
+
+    const group25 = SlashSubcommandGroup.make("grp25", "25 subcommands")
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub);
+
+    // @ts-expect-error - 26th subcommand in SlashSubcommandGroup must fail compile check
+    group25.subcommand(guildSub);
+
+    const router25 = SlashCommand.guild("router25", "25 entries")
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommand(guildSub)
+      .subcommandGroup(guildGroup);
+
+    // @ts-expect-error - 26th top-level subcommand/group on SlashCommandRouter must fail compile check
+    router25.subcommand(guildSub);
+    // @ts-expect-error - 26th top-level subcommandGroup on SlashCommandRouter must fail compile check
+    router25.subcommandGroup(guildGroup);
+
+    expect(sub25.buildDefinition().options).toHaveLength(25);
+    expect(cmd25.buildDefinition().options).toHaveLength(25);
+    expect(group25.buildDefinition().options).toHaveLength(25);
+    expect(router25.buildDefinition().options).toHaveLength(25);
+  });
+});
+
+describe("SlashSubcommand, SlashSubcommandGroup, and SlashCommandRouter definitions & runtime dispatch", () => {
+  test("builds schema-valid nested CreateApplicationCommandBody with localizations and immutability", () => {
+    const subNameLocs = { fr: "bannir" };
+    const subDescLocs = { fr: "Bannir un utilisateur" };
+    const grpNameLocs = { fr: "utilisateurs" };
+    const grpDescLocs = { fr: "Gestion des utilisateurs" };
+
+    const warnSub = SlashSubcommand.make("warn", "Warn a user")
+      .pipe(
+        SlashSubcommand.nameLocalizations(subNameLocs),
+        SlashSubcommand.descriptionLocalizations(subDescLocs),
+        SlashSubcommand.user("target", "User", { required: true }),
+        SlashSubcommand.string("reason", "Reason"),
+      )
+      .handle<"global">(() => Effect.succeed({ type: InteractionCallbackType.enums.Pong }));
+
+    const statusSub = SlashSubcommand.make("status", "Check status").handle<"global">(() =>
+      Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+    );
+
+    const group = SlashSubcommandGroup.make("users", "User management")
+      .nameLocalizations(grpNameLocs)
+      .descriptionLocalizations(grpDescLocs)
+      .subcommand(warnSub);
+
+    const router = SlashCommand.global("admin", "Administration")
+      .nsfw(true)
+      .defaultMemberPermissions(new Permission({ bits: 8n }))
+      .contexts([InteractionContextType.enums.Guild])
+      .integrationTypes([ApplicationIntegrationType.enums.GuildInstall])
+      .subcommand(statusSub)
+      .subcommandGroup(group);
+
+    subNameLocs.fr = "mutated";
+    subDescLocs.fr = "mutated";
+    grpNameLocs.fr = "mutated";
+    grpDescLocs.fr = "mutated";
+
+    const definition = router.buildDefinition();
+    const encoded = Schema.encodeSync(CreateApplicationCommandBody)(definition);
+    const roundtripped = Schema.decodeSync(CreateApplicationCommandBody)(encoded);
+
+    expect(roundtripped).toEqual(definition);
+    expect(encoded).toEqual({
+      name: "admin",
+      description: "Administration",
+      type: ApplicationCommandType.enums.ChatInput,
+      default_member_permissions: "8",
+      nsfw: true,
+      contexts: [InteractionContextType.enums.Guild],
+      integration_types: [ApplicationIntegrationType.enums.GuildInstall],
+      options: [
+        {
+          type: ApplicationCommandOptionType.enums.SubCommand,
+          name: "status",
+          description: "Check status",
+        },
+        {
+          type: ApplicationCommandOptionType.enums.SubCommandGroup,
+          name: "users",
+          description: "User management",
+          name_localizations: { fr: "utilisateurs" },
+          description_localizations: { fr: "Gestion des utilisateurs" },
+          options: [
+            {
+              type: ApplicationCommandOptionType.enums.SubCommand,
+              name: "warn",
+              description: "Warn a user",
+              name_localizations: { fr: "bannir" },
+              description_localizations: { fr: "Bannir un utilisateur" },
+              options: [
+                {
+                  type: ApplicationCommandOptionType.enums.User,
+                  name: "target",
+                  description: "User",
+                  required: true,
+                },
+                {
+                  type: ApplicationCommandOptionType.enums.String,
+                  name: "reason",
+                  description: "Reason",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const branchBase = SlashCommand.guild("mod", "Mod").subcommand(
+      SlashSubcommand.make("a", "A").handle<"guild">(() =>
+        Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+      ),
+    );
+
+    const branchNext = branchBase
+      .nsfw()
+      .subcommand(
+        SlashSubcommand.make("b", "B").handle<"guild">(() =>
+          Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+        ),
+      );
+
+    expect(branchBase.buildDefinition().options).toHaveLength(1);
+    expect(branchBase.buildDefinition().nsfw).toBeUndefined();
+    expect(branchNext.buildDefinition().options).toHaveLength(2);
+    expect(branchNext.buildDefinition().nsfw).toBe(true);
+  });
+
+  test("dispatches top-level and grouped subcommands via InteractionRouter and fails typed errors cleanly", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const statusSub = SlashSubcommand.make("status", "Check status").handle<"guild">((ctx) =>
+          Effect.succeed({
+            type: InteractionCallbackType.enums.ChannelMessageWithSource,
+            data: { content: `status:#${ctx.channel.name ?? "chan"}` },
+          }),
+        );
+
+        const topLevelBan = SlashSubcommand.make("ban", "Quick ban")
+          .string("target", "Target username", { required: true })
+          .handle<"guild">((_ctx, opts) => {
+            expectTypeOf(opts.target).toEqualTypeOf<string>();
+
+            return Effect.succeed({
+              type: InteractionCallbackType.enums.ChannelMessageWithSource,
+              data: { content: `top-ban:${opts.target}` },
+            });
+          });
+
+        const groupedBan = SlashSubcommand.make<"guild">("ban", "Ban user")
+          .user("target", "Target user", { required: true })
+          .string("reason", "Ban reason")
+          .handle((ctx, opts) =>
+            Effect.gen(function* () {
+              const prefix = yield* ReplyPrefix;
+
+              if (Option.isSome(opts.reason) && opts.reason.value === "blocked") {
+                return yield* new DomainRejection({ reason: "cannot-ban" });
+              }
+
+              const username = Option.match(opts.target.user, {
+                onNone: () => "unknown",
+                onSome: (u) => u.username,
+              });
+
+              return {
+                type: InteractionCallbackType.enums.ChannelMessageWithSource,
+                data: {
+                  content: `${prefix}:group-ban:${ctx.user.username}:${username}:${Option.getOrElse(opts.reason, () => "none")}`,
+                },
+              };
+            }),
+          );
+
+        const groupedMute = SlashSubcommand.make("mute", "Mute user")
+          .integer("minutes", "Duration", { required: true })
+          .handle<"guild">((_ctx, opts) =>
+            Effect.succeed({
+              type: InteractionCallbackType.enums.ChannelMessageWithSource,
+              data: { content: `mute:${opts.minutes}` },
+            }),
+          );
+
+        const adminCommand = SlashCommand.guild("admin", "Admin suite")
+          .subcommand(statusSub)
+          .subcommand(topLevelBan)
+          .subcommandGroup(
+            SlashSubcommandGroup.make<"guild">("users", "User management")
+              .subcommand(groupedBan)
+              .subcommand(groupedMute),
+          )
+          .build();
+
+        const dmCommand = SlashCommand.dm("settings", "DM settings")
+          .subcommand(
+            SlashSubcommand.make("mode", "Set mode")
+              .string("value", "Mode", { required: true })
+              .handle((ctx, opts) =>
+                Effect.succeed({
+                  type: InteractionCallbackType.enums.ChannelMessageWithSource,
+                  data: { content: `dm:${ctx.channel.id}:${opts.value}` },
+                }),
+              ),
+          )
+          .build();
+
+        const router = InteractionRouter.make({
+          commands: [adminCommand, dmCommand],
+        });
+
+        const run = <A, E>(effect: Effect.Effect<A, E, ReplyPrefix>) =>
+          effect.pipe(Effect.provideService(ReplyPrefix, "[mod]"));
+
+        const statusRes = yield* run(
+          router.dispatch(
+            decodeInteraction(guildCommandWire("admin", [{ type: 1, name: "status" }])),
+          ),
+        );
+
+        const topBanRes = yield* run(
+          router.dispatch(
+            decodeInteraction(
+              guildCommandWire("admin", [
+                {
+                  type: 1,
+                  name: "ban",
+                  options: [{ type: 3, name: "target", value: "alice" }],
+                },
+              ]),
+            ),
+          ),
+        );
+
+        const groupBanRes = yield* run(
+          router.dispatch(
+            decodeInteraction(
+              guildCommandWire(
+                "admin",
+                [
+                  {
+                    type: 2,
+                    name: "users",
+                    options: [
+                      {
+                        type: 1,
+                        name: "ban",
+                        options: [
+                          { type: 6, name: "target", value: targetUserWire.id },
+                          { type: 3, name: "reason", value: "spam" },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+                resolvedWire,
+              ),
+            ),
+          ),
+        );
+
+        const muteRes = yield* run(
+          router.dispatch(
+            decodeInteraction(
+              guildCommandWire("admin", [
+                {
+                  type: 2,
+                  name: "users",
+                  options: [
+                    {
+                      type: 1,
+                      name: "mute",
+                      options: [{ type: 4, name: "minutes", value: 30 }],
+                    },
+                  ],
+                },
+              ]),
+            ),
+          ),
+        );
+
+        const dmRes = yield* run(
+          router.dispatch(
+            decodeInteraction(
+              dmCommandWire("settings", [
+                {
+                  type: 1,
+                  name: "mode",
+                  options: [{ type: 3, name: "value", value: "digest" }],
+                },
+              ]),
+            ),
+          ),
+        );
+
+        expect(statusRes).toEqual({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: { content: "status:#general" },
+        });
+        expect(topBanRes).toEqual({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: { content: "top-ban:alice" },
+        });
+        expect(groupBanRes).toEqual({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: { content: "[mod]:group-ban:mason:alice:spam" },
+        });
+        expect(muteRes).toEqual({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: { content: "mute:30" },
+        });
+        expect(dmRes).toEqual({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: { content: `dm:${dmChannelWire.id}:digest` },
+        });
+
+        const domainErr = yield* run(
+          router.dispatch(
+            decodeInteraction(
+              guildCommandWire("admin", [
+                {
+                  type: 2,
+                  name: "users",
+                  options: [
+                    {
+                      type: 1,
+                      name: "ban",
+                      options: [
+                        { type: 6, name: "target", value: targetUserWire.id },
+                        { type: 3, name: "reason", value: "blocked" },
+                      ],
+                    },
+                  ],
+                },
+              ]),
+            ),
+          ),
+        ).pipe(Effect.flip);
+
+        expect(domainErr).toBeInstanceOf(DomainRejection);
+
+        const missingOptErr = yield* run(
+          router.dispatch(
+            decodeInteraction(
+              guildCommandWire("admin", [
+                {
+                  type: 2,
+                  name: "users",
+                  options: [{ type: 1, name: "mute", options: [] }],
+                },
+              ]),
+            ),
+          ),
+        ).pipe(Effect.flip);
+
+        expect(missingOptErr).toBeInstanceOf(MissingCommandOptionError);
+
+        if (missingOptErr instanceof MissingCommandOptionError) {
+          expect(missingOptErr.commandName).toBe("admin");
+          expect(missingOptErr.optionName).toBe("minutes");
+        }
+
+        const mismatchOptErr = yield* run(
+          router.dispatch(
+            decodeInteraction(
+              guildCommandWire("admin", [
+                {
+                  type: 2,
+                  name: "users",
+                  options: [
+                    {
+                      type: 1,
+                      name: "mute",
+                      options: [{ type: 3, name: "minutes", value: "wrong" }],
+                    },
+                  ],
+                },
+              ]),
+            ),
+          ),
+        ).pipe(Effect.flip);
+
+        expect(mismatchOptErr).toBeInstanceOf(InvalidCommandOptionError);
+
+        const unknownDirect = yield* run(
+          router.dispatch(
+            decodeInteraction(guildCommandWire("admin", [{ type: 1, name: "nonexistent" }])),
+          ),
+        ).pipe(Effect.flip);
+
+        expect(unknownDirect).toBeInstanceOf(UnknownSubcommandError);
+
+        if (unknownDirect instanceof UnknownSubcommandError) {
+          expect(unknownDirect.commandName).toBe("admin");
+          expect(unknownDirect.subcommandName).toBe("nonexistent");
+          expect(unknownDirect.groupName).toBeUndefined();
+        }
+
+        const unknownGrouped = yield* run(
+          router.dispatch(
+            decodeInteraction(
+              guildCommandWire("admin", [
+                {
+                  type: 2,
+                  name: "roles",
+                  options: [{ type: 1, name: "ban", options: [] }],
+                },
+              ]),
+            ),
+          ),
+        ).pipe(Effect.flip);
+
+        expect(unknownGrouped).toBeInstanceOf(UnknownSubcommandError);
+
+        if (unknownGrouped instanceof UnknownSubcommandError) {
+          expect(unknownGrouped.commandName).toBe("admin");
+          expect(unknownGrouped.groupName).toBe("roles");
+          expect(unknownGrouped.subcommandName).toBe("ban");
+        }
+
+        const missingSubPayload = yield* run(
+          router.dispatch(decodeInteraction(guildCommandWire("admin", []))),
+        ).pipe(Effect.flip);
+
+        expect(missingSubPayload).toBeInstanceOf(UnknownSubcommandError);
+
+        const dmInGuildErr = yield* run(
+          router.dispatch(
+            decodeInteraction(guildCommandWire("settings", [{ type: 1, name: "mode" }])),
+          ),
+        ).pipe(Effect.flip);
+
+        expect(dmInGuildErr).toBeInstanceOf(InteractionContextError);
+      }),
+    ));
 });

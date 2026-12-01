@@ -48,7 +48,9 @@ import {
   type DmCommandContext,
   type GlobalCommandContext,
   type GuildCommandContext,
+  getSubcommand,
   InteractionContextError,
+  type ResolvedSubcommand,
 } from "./router";
 
 type LeafCommandInteractionOption =
@@ -61,6 +63,50 @@ type LeafCommandInteractionOption =
   | MentionableCommandInteractionOption
   | NumberCommandInteractionOption
   | AttachmentCommandInteractionOption;
+
+/**
+ * Compile-time tuple marker tracking accumulated options, subcommands, or subcommand groups up to Discord's 25-entry limit.
+ */
+export type OptionSlot = 0;
+
+type AppendSlot<Slots extends ReadonlyArray<OptionSlot>> = readonly [...Slots, OptionSlot];
+
+type NonEmptyOptionSlots = readonly [OptionSlot, ...ReadonlyArray<OptionSlot>];
+
+type TupleOfAtLeast25 = readonly [
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  OptionSlot,
+  ...ReadonlyArray<OptionSlot>,
+];
+
+type SlotCapacityGuard<Slots extends ReadonlyArray<OptionSlot>> = Slots extends TupleOfAtLeast25
+  ? {
+      readonly __slashOptionLimitExceeded: "Maximum of 25 slash options or subcommands exceeded";
+    }
+  : Record<never, never>;
 
 /**
  * Error raised when a required slash command option is absent from the interaction payload.
@@ -89,9 +135,26 @@ export class InvalidCommandOptionError extends Schema.TaggedError<
 }) {}
 
 /**
- * Union of typed option-extraction failures produced by a `SlashCommand` handler.
+ * Error raised when an incoming subcommand interaction targets an unregistered subcommand or subcommand group.
+ */
+export class UnknownSubcommandError extends Schema.TaggedError<
+  UnknownSubcommandError,
+  { readonly brand: unique symbol }
+>()("UnknownSubcommandError", {
+  commandName: Schema.String,
+  subcommandName: Schema.String,
+  groupName: Schema.optionalKey(Schema.String),
+}) {}
+
+/**
+ * Union of typed option-extraction failures produced by a `SlashCommand` or `SlashSubcommand` handler.
  */
 export type SlashCommandOptionError = MissingCommandOptionError | InvalidCommandOptionError;
+
+/**
+ * Union of typed option-extraction and subcommand-routing failures produced by `SlashCommandRouter`.
+ */
+export type SlashCommandRouterError = SlashCommandOptionError | UnknownSubcommandError;
 
 /**
  * Mapping from `CommandScope` to the narrowed command context provided by `InteractionRouter`.
@@ -241,7 +304,7 @@ interface AllOptionConfigFields extends BaseSlashOptionConfig {
 }
 
 /**
- * Append or overwrite a typed option entry in an accumulated `SlashCommand` option map.
+ * Append or overwrite a typed option entry in an accumulated `SlashCommand` or `SlashSubcommand` option map.
  */
 export type AppendOption<Opts extends object, Name extends string, Value> = Struct.Assign<
   Opts,
@@ -276,9 +339,18 @@ interface CommandSettings {
   readonly integrationTypes: Option.Option<ReadonlyArray<ApplicationIntegrationType>>;
 }
 
-const emptySettings: CommandSettings = {
+interface LocalizationSettings {
+  readonly nameLocalizations: Option.Option<LocalizationMap | null>;
+  readonly descriptionLocalizations: Option.Option<LocalizationMap | null>;
+}
+
+const emptyLocalizations: LocalizationSettings = {
   nameLocalizations: Option.none(),
   descriptionLocalizations: Option.none(),
+};
+
+const emptySettings: CommandSettings = {
+  ...emptyLocalizations,
   defaultMemberPermissions: Option.none(),
   dmPermission: Option.none(),
   nsfw: Option.none(),
@@ -303,6 +375,87 @@ const globalScopeAdapter: ScopeAdapter<"global"> = {
 
 const cloneLocalizations = (localizations: LocalizationMap | null): LocalizationMap | null =>
   Predicate.isNull(localizations) ? null : { ...localizations };
+
+const applyLocalizationFields = (
+  target: {
+    nameLocalizations?: LocalizationMap | null;
+    descriptionLocalizations?: LocalizationMap | null;
+  },
+  localizations: LocalizationSettings,
+): void => {
+  if (Option.isSome(localizations.nameLocalizations)) {
+    target.nameLocalizations = cloneLocalizations(localizations.nameLocalizations.value);
+  }
+
+  if (Option.isSome(localizations.descriptionLocalizations)) {
+    target.descriptionLocalizations = cloneLocalizations(
+      localizations.descriptionLocalizations.value,
+    );
+  }
+};
+
+const buildChatInputDefinition = (
+  name: string,
+  description: string,
+  descriptors: ReadonlyArray<ApplicationCommandOption>,
+  settings: CommandSettings,
+): CreateApplicationCommandBody => {
+  const definition: Struct.Mutable<CreateApplicationCommandBody> = {
+    name,
+    description,
+    type: ApplicationCommandType.enums.ChatInput,
+  };
+
+  if (Arr.isReadonlyArrayNonEmpty(descriptors)) {
+    definition.options = [...descriptors];
+  }
+
+  applyLocalizationFields(definition, settings);
+
+  if (Option.isSome(settings.defaultMemberPermissions)) {
+    definition.defaultMemberPermissions = settings.defaultMemberPermissions.value;
+  }
+
+  if (Option.isSome(settings.dmPermission)) {
+    definition.dmPermission = settings.dmPermission.value;
+  }
+
+  if (Option.isSome(settings.nsfw)) {
+    definition.nsfw = settings.nsfw.value;
+  }
+
+  if (Option.isSome(settings.contexts)) {
+    definition.contexts = [...settings.contexts.value];
+  }
+
+  if (Option.isSome(settings.integrationTypes)) {
+    definition.integrationTypes = [...settings.integrationTypes.value];
+  }
+
+  return definition;
+};
+
+const buildNestedOptionDefinition = (
+  type: ApplicationCommandOptionType,
+  name: string,
+  description: string,
+  localizations: LocalizationSettings,
+  descriptors: ReadonlyArray<ApplicationCommandOption>,
+): ApplicationCommandOption => {
+  const option: Struct.Mutable<ApplicationCommandOption> = {
+    type,
+    name,
+    description,
+  };
+
+  applyLocalizationFields(option, localizations);
+
+  if (Arr.isReadonlyArrayNonEmpty(descriptors)) {
+    option.options = [...descriptors];
+  }
+
+  return option;
+};
 
 const buildChoice = (
   choice: StringOptionChoice | NumericOptionChoice,
@@ -337,17 +490,10 @@ const buildOptionDescriptor = (
     option.required = config.required;
   }
 
-  const nameLocalizations = Option.fromUndefinedOr(config.nameLocalizations);
-
-  if (Option.isSome(nameLocalizations)) {
-    option.nameLocalizations = cloneLocalizations(nameLocalizations.value);
-  }
-
-  const descriptionLocalizations = Option.fromUndefinedOr(config.descriptionLocalizations);
-
-  if (Option.isSome(descriptionLocalizations)) {
-    option.descriptionLocalizations = cloneLocalizations(descriptionLocalizations.value);
-  }
+  applyLocalizationFields(option, {
+    nameLocalizations: Option.fromUndefinedOr(config.nameLocalizations),
+    descriptionLocalizations: Option.fromUndefinedOr(config.descriptionLocalizations),
+  });
 
   const minLength = Option.fromUndefinedOr(config.minLength);
 
@@ -640,40 +786,41 @@ const parseAttachmentOption: LeafOptionParser<ResolvedAttachmentOption> = (
     ),
   );
 
-const extractOption = <Value>(
+const extractOptionFromOptions = <Value>(
   data: ChatInputCommandInteractionData,
+  rawOptions: ReadonlyArray<ApplicationCommandInteractionDataOption>,
   optionName: string,
   optionType: ApplicationCommandOptionType,
   parse: LeafOptionParser<Value>,
-): Effect.Effect<Option.Option<Value>, InvalidCommandOptionError> => {
-  const rawOptions = Option.getOrElse(Option.fromUndefinedOr(data.options), () => []);
-
-  return Option.match(findLeafOption(rawOptions, optionName), {
+): Effect.Effect<Option.Option<Value>, InvalidCommandOptionError> =>
+  Option.match(findLeafOption(rawOptions, optionName), {
     onNone: () => Effect.succeed(Option.none<Value>()),
     onSome: (leaf) =>
       leaf.type === optionType
         ? Effect.asSome(parse(leaf, data, optionName))
         : Effect.fail(typeMismatchError(data.name, optionName, optionType, leaf.type)),
   });
-};
 
-const extractRequiredOption = <Value>(
+const extractRequiredOptionFromOptions = <Value>(
   data: ChatInputCommandInteractionData,
+  rawOptions: ReadonlyArray<ApplicationCommandInteractionDataOption>,
   optionName: string,
   optionType: ApplicationCommandOptionType,
   parse: LeafOptionParser<Value>,
 ): Effect.Effect<Value, SlashCommandOptionError> =>
-  Effect.flatMap(extractOption(data, optionName, optionType, parse), (maybeValue) =>
-    Effect.fromOption(maybeValue).pipe(
-      Effect.mapError(
-        () =>
-          new MissingCommandOptionError({
-            commandName: data.name,
-            optionName,
-            optionType,
-          }),
+  Effect.flatMap(
+    extractOptionFromOptions(data, rawOptions, optionName, optionType, parse),
+    (maybeValue) =>
+      Effect.fromOption(maybeValue).pipe(
+        Effect.mapError(
+          () =>
+            new MissingCommandOptionError({
+              commandName: data.name,
+              optionName,
+              optionType,
+            }),
+        ),
       ),
-    ),
   );
 
 const isRequiredConfig = (config: AllOptionConfigFields | undefined): boolean =>
@@ -682,619 +829,252 @@ const isRequiredConfig = (config: AllOptionConfigFields | undefined): boolean =>
     () => false,
   );
 
+interface OptionAccumulator<Opts extends object> {
+  readonly descriptors: ReadonlyArray<ApplicationCommandOption>;
+  readonly decode: (
+    data: ChatInputCommandInteractionData,
+    options: ReadonlyArray<ApplicationCommandInteractionDataOption>,
+  ) => Effect.Effect<Opts, SlashCommandOptionError>;
+}
+
+const emptyOptionAccumulator: OptionAccumulator<Record<never, never>> = {
+  descriptors: [],
+  decode: () => Effect.succeed(Record.empty()),
+};
+
+const appendLeafOption = <Opts extends object, const Name extends string, Value>(
+  accumulator: OptionAccumulator<Opts>,
+  optionType: ApplicationCommandOptionType,
+  name: Name,
+  description: string,
+  config: AllOptionConfigFields | undefined,
+  parse: LeafOptionParser<Value>,
+): OptionAccumulator<AppendOption<Opts, Name, Value | Option.Option<Value>>> => {
+  const descriptor = buildOptionDescriptor(
+    optionType,
+    name,
+    description,
+    Option.getOrElse(Option.fromUndefinedOr(config), () => ({})),
+  );
+
+  const extractEntry = (
+    data: ChatInputCommandInteractionData,
+    options: ReadonlyArray<ApplicationCommandInteractionDataOption>,
+  ): Effect.Effect<Value | Option.Option<Value>, SlashCommandOptionError> =>
+    isRequiredConfig(config)
+      ? extractRequiredOptionFromOptions(data, options, name, optionType, parse)
+      : extractOptionFromOptions(data, options, name, optionType, parse);
+
+  return {
+    descriptors: [...accumulator.descriptors, descriptor],
+    decode: (data, options) =>
+      Effect.map(
+        Effect.all([accumulator.decode(data, options), extractEntry(data, options)]),
+        ([prev, value]) => Struct.assign(prev, Struct.Record([name], value)),
+      ),
+  };
+};
+
+type SlashBuilderTag = "command" | "subcommand";
+
+type SlashBuilderOf<
+  Tag extends SlashBuilderTag,
+  Scope extends CommandScope,
+  Opts extends object,
+  Slots extends ReadonlyArray<OptionSlot>,
+> = Tag extends "command" ? SlashCommand<Scope, Opts, Slots> : SlashSubcommand<Opts, Slots, Scope>;
+
+type DefaultSubcommandScope<BoundScope extends CommandScope> = [BoundScope] extends [never]
+  ? "global"
+  : BoundScope;
+
+type AllowedSubcommandScope<BoundScope extends CommandScope> = [BoundScope] extends [never]
+  ? CommandScope
+  : BoundScope;
+
+const addLeafOptionSymbol = Symbol("effecord/LeafOptionBuilder/addLeafOption");
+const createSlashRouter = Symbol("effecord/SlashCommandRouter/create");
+const appendRouterSubcommand = Symbol("effecord/SlashCommandRouter/appendSubcommand");
+const appendRouterGroup = Symbol("effecord/SlashCommandRouter/appendGroup");
+const createSubcommandGroup = Symbol("effecord/SlashSubcommandGroup/create");
+
+interface StaticCommandOptionPipeable<Config extends BaseSlashOptionConfig, Value> {
+  <const Name extends string>(
+    name: Name,
+    description: string,
+    config: RequiredSlashOptionConfig<Config>,
+  ): <Scope extends CommandScope, Opts extends object, Slots extends ReadonlyArray<OptionSlot>>(
+    self: SlashCommand<Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+  ) => SlashCommand<Scope, AppendOption<Opts, Name, Value>, AppendSlot<Slots>>;
+  <const Name extends string>(
+    name: Name,
+    description: string,
+    config?: OptionalSlashOptionConfig<Config>,
+  ): <Scope extends CommandScope, Opts extends object, Slots extends ReadonlyArray<OptionSlot>>(
+    self: SlashCommand<Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+  ) => SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<Value>>, AppendSlot<Slots>>;
+  <const Name extends string>(
+    name: Name,
+    description: string,
+    config?: Config,
+  ): <Scope extends CommandScope, Opts extends object, Slots extends ReadonlyArray<OptionSlot>>(
+    self: SlashCommand<Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+  ) => SlashCommand<
+    Scope,
+    AppendOption<Opts, Name, Value | Option.Option<Value>>,
+    AppendSlot<Slots>
+  >;
+}
+
+interface StaticSubcommandOptionPipeable<Config extends BaseSlashOptionConfig, Value> {
+  <const Name extends string>(
+    name: Name,
+    description: string,
+    config: RequiredSlashOptionConfig<Config>,
+  ): <
+    Opts extends object,
+    Slots extends ReadonlyArray<OptionSlot>,
+    BoundScope extends CommandScope,
+  >(
+    self: SlashSubcommand<Opts, Slots, BoundScope> & SlotCapacityGuard<Slots>,
+  ) => SlashSubcommand<AppendOption<Opts, Name, Value>, AppendSlot<Slots>, BoundScope>;
+  <const Name extends string>(
+    name: Name,
+    description: string,
+    config?: OptionalSlashOptionConfig<Config>,
+  ): <
+    Opts extends object,
+    Slots extends ReadonlyArray<OptionSlot>,
+    BoundScope extends CommandScope,
+  >(
+    self: SlashSubcommand<Opts, Slots, BoundScope> & SlotCapacityGuard<Slots>,
+  ) => SlashSubcommand<
+    AppendOption<Opts, Name, Option.Option<Value>>,
+    AppendSlot<Slots>,
+    BoundScope
+  >;
+  <const Name extends string>(
+    name: Name,
+    description: string,
+    config?: Config,
+  ): <
+    Opts extends object,
+    Slots extends ReadonlyArray<OptionSlot>,
+    BoundScope extends CommandScope,
+  >(
+    self: SlashSubcommand<Opts, Slots, BoundScope> & SlotCapacityGuard<Slots>,
+  ) => SlashSubcommand<
+    AppendOption<Opts, Name, Value | Option.Option<Value>>,
+    AppendSlot<Slots>,
+    BoundScope
+  >;
+}
+
 /**
- * Immutable Effect typestate builder for Discord `ChatInput` slash commands with compile-time option and scope inference.
+ * Compiled leaf subcommand carrying its descriptor, scope, option decoder, and Effect handler.
  */
-export class SlashCommand<Scope extends CommandScope, Opts extends object = Record<never, never>>
+export interface CompiledSubcommand<
+  Scope extends CommandScope = CommandScope,
+  out E = never,
+  out R = never,
+> {
+  readonly _scope?: (scope: Scope) => Scope;
+  readonly name: string;
+  readonly descriptor: ApplicationCommandOption;
+  readonly execute: (
+    context: CommandContextFor<Scope>,
+    data: ChatInputCommandInteractionData,
+    options: ReadonlyArray<ApplicationCommandInteractionDataOption>,
+  ) => Effect.Effect<CreateInteractionResponseBody, SlashCommandOptionError | E, R>;
+}
+
+/**
+ * Compiled subcommand group carrying its descriptor and registered subcommands.
+ */
+export interface CompiledSubcommandGroup<
+  Scope extends CommandScope = CommandScope,
+  out E = never,
+  out R = never,
+> {
+  readonly name: string;
+  readonly descriptor: ApplicationCommandOption;
+  readonly subcommands: ReadonlyArray<CompiledSubcommand<Scope, E, R>>;
+}
+
+abstract class LeafOptionBuilder<
+  Tag extends SlashBuilderTag,
+  Scope extends CommandScope,
+  Opts extends object,
+  Slots extends ReadonlyArray<OptionSlot>,
+>
   extends Pipeable.Class
 {
-  private readonly adapter: ScopeAdapter<Scope>;
-  private readonly commandName: string;
-  private readonly commandDescription: string;
-  private readonly descriptors: ReadonlyArray<ApplicationCommandOption>;
-  private readonly settings: CommandSettings;
-  private readonly decodeOptions: (
-    data: ChatInputCommandInteractionData,
-  ) => Effect.Effect<Opts, SlashCommandOptionError>;
+  protected readonly optionAccumulator: OptionAccumulator<Opts>;
 
-  private constructor(
-    adapter: ScopeAdapter<Scope>,
-    commandName: string,
-    commandDescription: string,
-    descriptors: ReadonlyArray<ApplicationCommandOption>,
-    settings: CommandSettings,
-    decodeOptions: (
-      data: ChatInputCommandInteractionData,
-    ) => Effect.Effect<Opts, SlashCommandOptionError>,
-  ) {
+  protected constructor(optionAccumulator: OptionAccumulator<Opts>) {
     super();
-    this.adapter = adapter;
-    this.commandName = commandName;
-    this.commandDescription = commandDescription;
-    this.descriptors = descriptors;
-    this.settings = settings;
-    this.decodeOptions = decodeOptions;
+    this.optionAccumulator = optionAccumulator;
   }
 
-  /**
-   * Create a guild-scoped slash command builder whose handler receives `GuildCommandContext`.
-   */
-  static guild(name: string, description: string): SlashCommand<"guild", Record<never, never>> {
-    return new SlashCommand(guildScopeAdapter, name, description, [], emptySettings, () =>
-      Effect.succeed(Record.empty()),
-    );
-  }
+  protected abstract withOptions<NextOpts extends object>(
+    nextAccumulator: OptionAccumulator<NextOpts>,
+  ): SlashBuilderOf<Tag, Scope, NextOpts, AppendSlot<Slots>>;
 
-  /**
-   * Create a bot-DM-scoped slash command builder whose handler receives `DmCommandContext`.
-   */
-  static dm(name: string, description: string): SlashCommand<"dm", Record<never, never>> {
-    return new SlashCommand(dmScopeAdapter, name, description, [], emptySettings, () =>
-      Effect.succeed(Record.empty()),
-    );
-  }
-
-  /**
-   * Create a global-scoped slash command builder whose handler receives `GlobalCommandContext`.
-   */
-  static global(name: string, description: string): SlashCommand<"global", Record<never, never>> {
-    return new SlashCommand(globalScopeAdapter, name, description, [], emptySettings, () =>
-      Effect.succeed(Record.empty()),
-    );
-  }
-
-  /**
-   * Pipeable combinator setting `defaultMemberPermissions`.
-   */
-  static defaultMemberPermissions(permissions: PermissionFlags | null) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<Scope, Opts> => self.defaultMemberPermissions(permissions);
-  }
-
-  /**
-   * Pipeable combinator marking a command as age-restricted (`nsfw`).
-   */
-  static nsfw(enabled = true) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<Scope, Opts> => self.nsfw(enabled);
-  }
-
-  /**
-   * Pipeable combinator setting localized command names.
-   */
-  static nameLocalizations(localizations: LocalizationMap | null) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<Scope, Opts> => self.nameLocalizations(localizations);
-  }
-
-  /**
-   * Pipeable combinator setting localized command descriptions.
-   */
-  static descriptionLocalizations(localizations: LocalizationMap | null) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<Scope, Opts> => self.descriptionLocalizations(localizations);
-  }
-
-  /**
-   * Pipeable combinator setting allowed `InteractionContextType` contexts.
-   */
-  static contexts(contexts: ReadonlyArray<InteractionContextType>) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<Scope, Opts> => self.contexts(contexts);
-  }
-
-  /**
-   * Pipeable combinator setting allowed `ApplicationIntegrationType` installation contexts.
-   */
-  static integrationTypes(integrationTypes: ReadonlyArray<ApplicationIntegrationType>) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<Scope, Opts> => self.integrationTypes(integrationTypes);
-  }
-
-  /**
-   * Pipeable combinator setting legacy `dmPermission`.
-   */
-  static dmPermission(enabled: boolean | null) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<Scope, Opts> => self.dmPermission(enabled);
-  }
-
-  /**
-   * Pipeable combinator appending a `String` (`type: 3`) command option.
-   */
-  static string<const Name extends string>(
-    name: Name,
-    description: string,
-    config: RequiredSlashOptionConfig<StringSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, string>>;
-  static string<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: OptionalSlashOptionConfig<StringSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<string>>>;
-  static string<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: StringSlashOptionConfig,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, string | Option.Option<string>>>;
-  static string<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: StringSlashOptionConfig,
-  ) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<Scope, AppendOption<Opts, Name, string | Option.Option<string>>> =>
-      self.string(name, description, config);
-  }
-
-  /**
-   * Pipeable combinator appending an `Integer` (`type: 4`) command option.
-   */
-  static integer<const Name extends string>(
-    name: Name,
-    description: string,
-    config: RequiredSlashOptionConfig<NumericSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, number>>;
-  static integer<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: OptionalSlashOptionConfig<NumericSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<number>>>;
-  static integer<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: NumericSlashOptionConfig,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, number | Option.Option<number>>>;
-  static integer<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: NumericSlashOptionConfig,
-  ) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<Scope, AppendOption<Opts, Name, number | Option.Option<number>>> =>
-      self.integer(name, description, config);
-  }
-
-  /**
-   * Pipeable combinator appending a floating-point `Number` (`type: 10`) command option.
-   */
-  static number<const Name extends string>(
-    name: Name,
-    description: string,
-    config: RequiredSlashOptionConfig<NumericSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, number>>;
-  static number<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: OptionalSlashOptionConfig<NumericSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<number>>>;
-  static number<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: NumericSlashOptionConfig,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, number | Option.Option<number>>>;
-  static number<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: NumericSlashOptionConfig,
-  ) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<Scope, AppendOption<Opts, Name, number | Option.Option<number>>> =>
-      self.number(name, description, config);
-  }
-
-  /**
-   * Pipeable combinator appending a `Boolean` (`type: 5`) command option.
-   */
-  static boolean<const Name extends string>(
-    name: Name,
-    description: string,
-    config: RequiredSlashOptionConfig<BaseSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, boolean>>;
-  static boolean<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: OptionalSlashOptionConfig<BaseSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<boolean>>>;
-  static boolean<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: BaseSlashOptionConfig,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, boolean | Option.Option<boolean>>>;
-  static boolean<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: BaseSlashOptionConfig,
-  ) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<Scope, AppendOption<Opts, Name, boolean | Option.Option<boolean>>> =>
-      self.boolean(name, description, config);
-  }
-
-  /**
-   * Pipeable combinator appending a `User` (`type: 6`) command option.
-   */
-  static user<const Name extends string>(
-    name: Name,
-    description: string,
-    config: RequiredSlashOptionConfig<BaseSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, ResolvedUserOption>>;
-  static user<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: OptionalSlashOptionConfig<BaseSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<ResolvedUserOption>>>;
-  static user<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: BaseSlashOptionConfig,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<
-    Scope,
-    AppendOption<Opts, Name, ResolvedUserOption | Option.Option<ResolvedUserOption>>
-  >;
-  static user<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: BaseSlashOptionConfig,
-  ) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<
-      Scope,
-      AppendOption<Opts, Name, ResolvedUserOption | Option.Option<ResolvedUserOption>>
-    > => self.user(name, description, config);
-  }
-
-  /**
-   * Pipeable combinator appending a `Channel` (`type: 7`) command option.
-   */
-  static channel<const Name extends string>(
-    name: Name,
-    description: string,
-    config: RequiredSlashOptionConfig<ChannelSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, ResolvedChannelOption>>;
-  static channel<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: OptionalSlashOptionConfig<ChannelSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<ResolvedChannelOption>>>;
-  static channel<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: ChannelSlashOptionConfig,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<
-    Scope,
-    AppendOption<Opts, Name, ResolvedChannelOption | Option.Option<ResolvedChannelOption>>
-  >;
-  static channel<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: ChannelSlashOptionConfig,
-  ) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<
-      Scope,
-      AppendOption<Opts, Name, ResolvedChannelOption | Option.Option<ResolvedChannelOption>>
-    > => self.channel(name, description, config);
-  }
-
-  /**
-   * Pipeable combinator appending a `Role` (`type: 8`) command option.
-   */
-  static role<const Name extends string>(
-    name: Name,
-    description: string,
-    config: RequiredSlashOptionConfig<BaseSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, ResolvedRoleOption>>;
-  static role<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: OptionalSlashOptionConfig<BaseSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<ResolvedRoleOption>>>;
-  static role<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: BaseSlashOptionConfig,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<
-    Scope,
-    AppendOption<Opts, Name, ResolvedRoleOption | Option.Option<ResolvedRoleOption>>
-  >;
-  static role<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: BaseSlashOptionConfig,
-  ) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<
-      Scope,
-      AppendOption<Opts, Name, ResolvedRoleOption | Option.Option<ResolvedRoleOption>>
-    > => self.role(name, description, config);
-  }
-
-  /**
-   * Pipeable combinator appending a `Mentionable` (`type: 9`) command option.
-   */
-  static mentionable<const Name extends string>(
-    name: Name,
-    description: string,
-    config: RequiredSlashOptionConfig<BaseSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, ResolvedMentionableOption>>;
-  static mentionable<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: OptionalSlashOptionConfig<BaseSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<ResolvedMentionableOption>>>;
-  static mentionable<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: BaseSlashOptionConfig,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<
-    Scope,
-    AppendOption<Opts, Name, ResolvedMentionableOption | Option.Option<ResolvedMentionableOption>>
-  >;
-  static mentionable<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: BaseSlashOptionConfig,
-  ) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<
-      Scope,
-      AppendOption<Opts, Name, ResolvedMentionableOption | Option.Option<ResolvedMentionableOption>>
-    > => self.mentionable(name, description, config);
-  }
-
-  /**
-   * Pipeable combinator appending an `Attachment` (`type: 11`) command option.
-   */
-  static attachment<const Name extends string>(
-    name: Name,
-    description: string,
-    config: RequiredSlashOptionConfig<AttachmentSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, ResolvedAttachmentOption>>;
-  static attachment<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: OptionalSlashOptionConfig<AttachmentSlashOptionConfig>,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<ResolvedAttachmentOption>>>;
-  static attachment<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: AttachmentSlashOptionConfig,
-  ): <Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ) => SlashCommand<
-    Scope,
-    AppendOption<Opts, Name, ResolvedAttachmentOption | Option.Option<ResolvedAttachmentOption>>
-  >;
-  static attachment<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: AttachmentSlashOptionConfig,
-  ) {
-    return <Scope extends CommandScope, Opts extends object>(
-      self: SlashCommand<Scope, Opts>,
-    ): SlashCommand<
-      Scope,
-      AppendOption<Opts, Name, ResolvedAttachmentOption | Option.Option<ResolvedAttachmentOption>>
-    > => self.attachment(name, description, config);
-  }
-
-  /**
-   * Pipeable combinator extracting the `CreateApplicationCommandBody` definition.
-   */
-  static buildDefinition<Scope extends CommandScope, Opts extends object>(
-    self: SlashCommand<Scope, Opts>,
-  ): CreateApplicationCommandBody {
-    return self.buildDefinition();
-  }
-
-  private withSettings(patch: Partial<CommandSettings>): SlashCommand<Scope, Opts> {
-    return new SlashCommand(
-      this.adapter,
-      this.commandName,
-      this.commandDescription,
-      this.descriptors,
-      { ...this.settings, ...patch },
-      this.decodeOptions,
-    );
-  }
-
-  private appendOption<const Name extends string, Value>(
-    optionType: ApplicationCommandOptionType,
-    name: Name,
-    description: string,
-    config: AllOptionConfigFields | undefined,
-    extractEntry: (
-      data: ChatInputCommandInteractionData,
-    ) => Effect.Effect<Value, SlashCommandOptionError>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, Value>> {
-    const descriptor = buildOptionDescriptor(
-      optionType,
-      name,
-      description,
-      Option.getOrElse(Option.fromUndefinedOr(config), () => ({})),
-    );
-
-    const nextDecode = (
-      data: ChatInputCommandInteractionData,
-    ): Effect.Effect<AppendOption<Opts, Name, Value>, SlashCommandOptionError> =>
-      Effect.map(Effect.all([this.decodeOptions(data), extractEntry(data)]), ([prev, value]) =>
-        Struct.assign(prev, Struct.Record([name], value)),
-      );
-
-    return new SlashCommand(
-      this.adapter,
-      this.commandName,
-      this.commandDescription,
-      [...this.descriptors, descriptor],
-      this.settings,
-      nextDecode,
-    );
-  }
-
-  private addTypedOption<const Name extends string, Value>(
+  [addLeafOptionSymbol]<const Name extends string, Value>(
     optionType: ApplicationCommandOptionType,
     name: Name,
     description: string,
     config: AllOptionConfigFields | undefined,
     parse: LeafOptionParser<Value>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, Value | Option.Option<Value>>> {
-    return this.appendOption<Name, Value | Option.Option<Value>>(
-      optionType,
-      name,
-      description,
-      config,
-      (data) =>
-        isRequiredConfig(config)
-          ? extractRequiredOption(data, name, optionType, parse)
-          : extractOption(data, name, optionType, parse),
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, Value | Option.Option<Value>>,
+    AppendSlot<Slots>
+  > {
+    return this.withOptions(
+      appendLeafOption(this.optionAccumulator, optionType, name, description, config, parse),
     );
-  }
-
-  /**
-   * Set the default member permissions bitset required to invoke this command (or `null` for everyone).
-   */
-  defaultMemberPermissions(permissions: PermissionFlags | null): SlashCommand<Scope, Opts> {
-    return this.withSettings({ defaultMemberPermissions: Option.some(permissions) });
-  }
-
-  /**
-   * Mark this command as age-restricted (`nsfw`).
-   */
-  nsfw(enabled = true): SlashCommand<Scope, Opts> {
-    return this.withSettings({ nsfw: Option.some(enabled) });
-  }
-
-  /**
-   * Configure localized command names keyed by Discord `Locale`.
-   */
-  nameLocalizations(localizations: LocalizationMap | null): SlashCommand<Scope, Opts> {
-    return this.withSettings({ nameLocalizations: Option.some(cloneLocalizations(localizations)) });
-  }
-
-  /**
-   * Configure localized command descriptions keyed by Discord `Locale`.
-   */
-  descriptionLocalizations(localizations: LocalizationMap | null): SlashCommand<Scope, Opts> {
-    return this.withSettings({
-      descriptionLocalizations: Option.some(cloneLocalizations(localizations)),
-    });
-  }
-
-  /**
-   * Configure allowed `InteractionContextType` contexts for global command registration.
-   */
-  contexts(contexts: ReadonlyArray<InteractionContextType>): SlashCommand<Scope, Opts> {
-    return this.withSettings({ contexts: Option.some([...contexts]) });
-  }
-
-  /**
-   * Configure allowed `ApplicationIntegrationType` installation contexts for global command registration.
-   */
-  integrationTypes(
-    integrationTypes: ReadonlyArray<ApplicationIntegrationType>,
-  ): SlashCommand<Scope, Opts> {
-    return this.withSettings({ integrationTypes: Option.some([...integrationTypes]) });
-  }
-
-  /**
-   * Configure legacy `dm_permission` flag for command registration.
-   */
-  dmPermission(enabled: boolean | null): SlashCommand<Scope, Opts> {
-    return this.withSettings({ dmPermission: Option.some(enabled) });
   }
 
   /**
    * Append a `String` (`type: 3`) command option.
    */
   string<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config: RequiredSlashOptionConfig<StringSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, string>>;
+  ): SlashBuilderOf<Tag, Scope, AppendOption<Opts, Name, string>, AppendSlot<Slots>>;
   string<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: OptionalSlashOptionConfig<StringSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<string>>>;
+  ): SlashBuilderOf<Tag, Scope, AppendOption<Opts, Name, Option.Option<string>>, AppendSlot<Slots>>;
   string<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: StringSlashOptionConfig,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, string | Option.Option<string>>>;
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, string | Option.Option<string>>,
+    AppendSlot<Slots>
+  >;
   string<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: StringSlashOptionConfig,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, string | Option.Option<string>>> {
-    return this.addTypedOption(
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, string | Option.Option<string>>,
+    AppendSlot<Slots>
+  > {
+    return this[addLeafOptionSymbol](
       ApplicationCommandOptionType.enums.String,
       name,
       description,
@@ -1307,26 +1087,40 @@ export class SlashCommand<Scope extends CommandScope, Opts extends object = Reco
    * Append an `Integer` (`type: 4`) command option.
    */
   integer<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config: RequiredSlashOptionConfig<NumericSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, number>>;
+  ): SlashBuilderOf<Tag, Scope, AppendOption<Opts, Name, number>, AppendSlot<Slots>>;
   integer<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: OptionalSlashOptionConfig<NumericSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<number>>>;
+  ): SlashBuilderOf<Tag, Scope, AppendOption<Opts, Name, Option.Option<number>>, AppendSlot<Slots>>;
   integer<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: NumericSlashOptionConfig,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, number | Option.Option<number>>>;
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, number | Option.Option<number>>,
+    AppendSlot<Slots>
+  >;
   integer<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: NumericSlashOptionConfig,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, number | Option.Option<number>>> {
-    return this.addTypedOption(
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, number | Option.Option<number>>,
+    AppendSlot<Slots>
+  > {
+    return this[addLeafOptionSymbol](
       ApplicationCommandOptionType.enums.Integer,
       name,
       description,
@@ -1339,26 +1133,40 @@ export class SlashCommand<Scope extends CommandScope, Opts extends object = Reco
    * Append a floating-point `Number` (`type: 10`) command option.
    */
   number<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config: RequiredSlashOptionConfig<NumericSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, number>>;
+  ): SlashBuilderOf<Tag, Scope, AppendOption<Opts, Name, number>, AppendSlot<Slots>>;
   number<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: OptionalSlashOptionConfig<NumericSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<number>>>;
+  ): SlashBuilderOf<Tag, Scope, AppendOption<Opts, Name, Option.Option<number>>, AppendSlot<Slots>>;
   number<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: NumericSlashOptionConfig,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, number | Option.Option<number>>>;
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, number | Option.Option<number>>,
+    AppendSlot<Slots>
+  >;
   number<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: NumericSlashOptionConfig,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, number | Option.Option<number>>> {
-    return this.addTypedOption(
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, number | Option.Option<number>>,
+    AppendSlot<Slots>
+  > {
+    return this[addLeafOptionSymbol](
       ApplicationCommandOptionType.enums.Number,
       name,
       description,
@@ -1371,26 +1179,45 @@ export class SlashCommand<Scope extends CommandScope, Opts extends object = Reco
    * Append a `Boolean` (`type: 5`) command option.
    */
   boolean<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config: RequiredSlashOptionConfig<BaseSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, boolean>>;
+  ): SlashBuilderOf<Tag, Scope, AppendOption<Opts, Name, boolean>, AppendSlot<Slots>>;
   boolean<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: OptionalSlashOptionConfig<BaseSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<boolean>>>;
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, Option.Option<boolean>>,
+    AppendSlot<Slots>
+  >;
   boolean<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: BaseSlashOptionConfig,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, boolean | Option.Option<boolean>>>;
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, boolean | Option.Option<boolean>>,
+    AppendSlot<Slots>
+  >;
   boolean<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: BaseSlashOptionConfig,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, boolean | Option.Option<boolean>>> {
-    return this.addTypedOption(
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, boolean | Option.Option<boolean>>,
+    AppendSlot<Slots>
+  > {
+    return this[addLeafOptionSymbol](
       ApplicationCommandOptionType.enums.Boolean,
       name,
       description,
@@ -1403,32 +1230,45 @@ export class SlashCommand<Scope extends CommandScope, Opts extends object = Reco
    * Append a `User` (`type: 6`) command option with resolved user and member lookup.
    */
   user<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config: RequiredSlashOptionConfig<BaseSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, ResolvedUserOption>>;
+  ): SlashBuilderOf<Tag, Scope, AppendOption<Opts, Name, ResolvedUserOption>, AppendSlot<Slots>>;
   user<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: OptionalSlashOptionConfig<BaseSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<ResolvedUserOption>>>;
-  user<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: BaseSlashOptionConfig,
-  ): SlashCommand<
+  ): SlashBuilderOf<
+    Tag,
     Scope,
-    AppendOption<Opts, Name, ResolvedUserOption | Option.Option<ResolvedUserOption>>
+    AppendOption<Opts, Name, Option.Option<ResolvedUserOption>>,
+    AppendSlot<Slots>
   >;
   user<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: BaseSlashOptionConfig,
-  ): SlashCommand<
+  ): SlashBuilderOf<
+    Tag,
     Scope,
-    AppendOption<Opts, Name, ResolvedUserOption | Option.Option<ResolvedUserOption>>
+    AppendOption<Opts, Name, ResolvedUserOption | Option.Option<ResolvedUserOption>>,
+    AppendSlot<Slots>
+  >;
+  user<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+    name: Name,
+    description: string,
+    config?: BaseSlashOptionConfig,
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, ResolvedUserOption | Option.Option<ResolvedUserOption>>,
+    AppendSlot<Slots>
   > {
-    return this.addTypedOption(
+    return this[addLeafOptionSymbol](
       ApplicationCommandOptionType.enums.User,
       name,
       description,
@@ -1441,32 +1281,45 @@ export class SlashCommand<Scope extends CommandScope, Opts extends object = Reco
    * Append a `Channel` (`type: 7`) command option with resolved channel lookup.
    */
   channel<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config: RequiredSlashOptionConfig<ChannelSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, ResolvedChannelOption>>;
+  ): SlashBuilderOf<Tag, Scope, AppendOption<Opts, Name, ResolvedChannelOption>, AppendSlot<Slots>>;
   channel<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: OptionalSlashOptionConfig<ChannelSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<ResolvedChannelOption>>>;
-  channel<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: ChannelSlashOptionConfig,
-  ): SlashCommand<
+  ): SlashBuilderOf<
+    Tag,
     Scope,
-    AppendOption<Opts, Name, ResolvedChannelOption | Option.Option<ResolvedChannelOption>>
+    AppendOption<Opts, Name, Option.Option<ResolvedChannelOption>>,
+    AppendSlot<Slots>
   >;
   channel<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: ChannelSlashOptionConfig,
-  ): SlashCommand<
+  ): SlashBuilderOf<
+    Tag,
     Scope,
-    AppendOption<Opts, Name, ResolvedChannelOption | Option.Option<ResolvedChannelOption>>
+    AppendOption<Opts, Name, ResolvedChannelOption | Option.Option<ResolvedChannelOption>>,
+    AppendSlot<Slots>
+  >;
+  channel<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+    name: Name,
+    description: string,
+    config?: ChannelSlashOptionConfig,
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, ResolvedChannelOption | Option.Option<ResolvedChannelOption>>,
+    AppendSlot<Slots>
   > {
-    return this.addTypedOption(
+    return this[addLeafOptionSymbol](
       ApplicationCommandOptionType.enums.Channel,
       name,
       description,
@@ -1479,32 +1332,45 @@ export class SlashCommand<Scope extends CommandScope, Opts extends object = Reco
    * Append a `Role` (`type: 8`) command option with resolved role lookup.
    */
   role<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config: RequiredSlashOptionConfig<BaseSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, ResolvedRoleOption>>;
+  ): SlashBuilderOf<Tag, Scope, AppendOption<Opts, Name, ResolvedRoleOption>, AppendSlot<Slots>>;
   role<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: OptionalSlashOptionConfig<BaseSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<ResolvedRoleOption>>>;
-  role<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: BaseSlashOptionConfig,
-  ): SlashCommand<
+  ): SlashBuilderOf<
+    Tag,
     Scope,
-    AppendOption<Opts, Name, ResolvedRoleOption | Option.Option<ResolvedRoleOption>>
+    AppendOption<Opts, Name, Option.Option<ResolvedRoleOption>>,
+    AppendSlot<Slots>
   >;
   role<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: BaseSlashOptionConfig,
-  ): SlashCommand<
+  ): SlashBuilderOf<
+    Tag,
     Scope,
-    AppendOption<Opts, Name, ResolvedRoleOption | Option.Option<ResolvedRoleOption>>
+    AppendOption<Opts, Name, ResolvedRoleOption | Option.Option<ResolvedRoleOption>>,
+    AppendSlot<Slots>
+  >;
+  role<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+    name: Name,
+    description: string,
+    config?: BaseSlashOptionConfig,
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, ResolvedRoleOption | Option.Option<ResolvedRoleOption>>,
+    AppendSlot<Slots>
   > {
-    return this.addTypedOption(
+    return this[addLeafOptionSymbol](
       ApplicationCommandOptionType.enums.Role,
       name,
       description,
@@ -1517,32 +1383,50 @@ export class SlashCommand<Scope extends CommandScope, Opts extends object = Reco
    * Append a `Mentionable` (`type: 9`) command option with resolved user, member, and role lookup.
    */
   mentionable<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config: RequiredSlashOptionConfig<BaseSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, ResolvedMentionableOption>>;
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, ResolvedMentionableOption>,
+    AppendSlot<Slots>
+  >;
   mentionable<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: OptionalSlashOptionConfig<BaseSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<ResolvedMentionableOption>>>;
-  mentionable<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: BaseSlashOptionConfig,
-  ): SlashCommand<
+  ): SlashBuilderOf<
+    Tag,
     Scope,
-    AppendOption<Opts, Name, ResolvedMentionableOption | Option.Option<ResolvedMentionableOption>>
+    AppendOption<Opts, Name, Option.Option<ResolvedMentionableOption>>,
+    AppendSlot<Slots>
   >;
   mentionable<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: BaseSlashOptionConfig,
-  ): SlashCommand<
+  ): SlashBuilderOf<
+    Tag,
     Scope,
-    AppendOption<Opts, Name, ResolvedMentionableOption | Option.Option<ResolvedMentionableOption>>
+    AppendOption<Opts, Name, ResolvedMentionableOption | Option.Option<ResolvedMentionableOption>>,
+    AppendSlot<Slots>
+  >;
+  mentionable<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+    name: Name,
+    description: string,
+    config?: BaseSlashOptionConfig,
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, ResolvedMentionableOption | Option.Option<ResolvedMentionableOption>>,
+    AppendSlot<Slots>
   > {
-    return this.addTypedOption(
+    return this[addLeafOptionSymbol](
       ApplicationCommandOptionType.enums.Mentionable,
       name,
       description,
@@ -1555,32 +1439,50 @@ export class SlashCommand<Scope extends CommandScope, Opts extends object = Reco
    * Append an `Attachment` (`type: 11`) command option with resolved attachment lookup.
    */
   attachment<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config: RequiredSlashOptionConfig<AttachmentSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, ResolvedAttachmentOption>>;
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, ResolvedAttachmentOption>,
+    AppendSlot<Slots>
+  >;
   attachment<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: OptionalSlashOptionConfig<AttachmentSlashOptionConfig>,
-  ): SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<ResolvedAttachmentOption>>>;
-  attachment<const Name extends string>(
-    name: Name,
-    description: string,
-    config?: AttachmentSlashOptionConfig,
-  ): SlashCommand<
+  ): SlashBuilderOf<
+    Tag,
     Scope,
-    AppendOption<Opts, Name, ResolvedAttachmentOption | Option.Option<ResolvedAttachmentOption>>
+    AppendOption<Opts, Name, Option.Option<ResolvedAttachmentOption>>,
+    AppendSlot<Slots>
   >;
   attachment<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
     name: Name,
     description: string,
     config?: AttachmentSlashOptionConfig,
-  ): SlashCommand<
+  ): SlashBuilderOf<
+    Tag,
     Scope,
-    AppendOption<Opts, Name, ResolvedAttachmentOption | Option.Option<ResolvedAttachmentOption>>
+    AppendOption<Opts, Name, ResolvedAttachmentOption | Option.Option<ResolvedAttachmentOption>>,
+    AppendSlot<Slots>
+  >;
+  attachment<const Name extends string>(
+    this: LeafOptionBuilder<Tag, Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+    name: Name,
+    description: string,
+    config?: AttachmentSlashOptionConfig,
+  ): SlashBuilderOf<
+    Tag,
+    Scope,
+    AppendOption<Opts, Name, ResolvedAttachmentOption | Option.Option<ResolvedAttachmentOption>>,
+    AppendSlot<Slots>
   > {
-    return this.addTypedOption(
+    return this[addLeafOptionSymbol](
       ApplicationCommandOptionType.enums.Attachment,
       name,
       description,
@@ -1588,52 +1490,1322 @@ export class SlashCommand<Scope extends CommandScope, Opts extends object = Reco
       parseAttachmentOption,
     );
   }
+}
+
+/**
+ * Immutable Effect typestate builder for Discord `SubCommand` (`type: 1`) entries.
+ */
+export class SlashSubcommand<
+  Opts extends object = Record<never, never>,
+  Slots extends ReadonlyArray<OptionSlot> = readonly [],
+  BoundScope extends CommandScope = never,
+> extends LeafOptionBuilder<"subcommand", BoundScope, Opts, Slots> {
+  private readonly subcommandName: string;
+  private readonly subcommandDescription: string;
+  private readonly localizations: LocalizationSettings;
+
+  private constructor(
+    name: string,
+    description: string,
+    optionAccumulator: OptionAccumulator<Opts>,
+    localizations: LocalizationSettings,
+  ) {
+    super(optionAccumulator);
+    this.subcommandName = name;
+    this.subcommandDescription = description;
+    this.localizations = localizations;
+  }
+
+  /**
+   * Create an empty `SlashSubcommand` builder.
+   */
+  static make<Scope extends CommandScope = never>(
+    name: string,
+    description: string,
+  ): SlashSubcommand<Record<never, never>, readonly [], Scope> {
+    return new SlashSubcommand(name, description, emptyOptionAccumulator, emptyLocalizations);
+  }
+
+  /**
+   * Pipeable combinator setting localized subcommand names.
+   */
+  static nameLocalizations(localizations: LocalizationMap | null) {
+    return <
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+      BoundScope extends CommandScope,
+    >(
+      self: SlashSubcommand<Opts, Slots, BoundScope>,
+    ): SlashSubcommand<Opts, Slots, BoundScope> => self.nameLocalizations(localizations);
+  }
+
+  /**
+   * Pipeable combinator setting localized subcommand descriptions.
+   */
+  static descriptionLocalizations(localizations: LocalizationMap | null) {
+    return <
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+      BoundScope extends CommandScope,
+    >(
+      self: SlashSubcommand<Opts, Slots, BoundScope>,
+    ): SlashSubcommand<Opts, Slots, BoundScope> => self.descriptionLocalizations(localizations);
+  }
+
+  /**
+   * Pipeable combinator extracting the `ApplicationCommandOption` (`type: 1`) descriptor.
+   */
+  static buildDefinition<
+    Opts extends object,
+    Slots extends ReadonlyArray<OptionSlot>,
+    BoundScope extends CommandScope,
+  >(self: SlashSubcommand<Opts, Slots, BoundScope>): ApplicationCommandOption {
+    return self.buildDefinition();
+  }
+
+  private static makePipeableOption<Config extends BaseSlashOptionConfig, Value>(
+    optionType: ApplicationCommandOptionType,
+    parse: LeafOptionParser<Value>,
+  ): StaticSubcommandOptionPipeable<Config, Value> {
+    function combinator<const Name extends string>(
+      name: Name,
+      description: string,
+      config: RequiredSlashOptionConfig<Config>,
+    ): <
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+      BoundScope extends CommandScope,
+    >(
+      self: SlashSubcommand<Opts, Slots, BoundScope> & SlotCapacityGuard<Slots>,
+    ) => SlashSubcommand<AppendOption<Opts, Name, Value>, AppendSlot<Slots>, BoundScope>;
+    function combinator<const Name extends string>(
+      name: Name,
+      description: string,
+      config?: OptionalSlashOptionConfig<Config>,
+    ): <
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+      BoundScope extends CommandScope,
+    >(
+      self: SlashSubcommand<Opts, Slots, BoundScope> & SlotCapacityGuard<Slots>,
+    ) => SlashSubcommand<
+      AppendOption<Opts, Name, Option.Option<Value>>,
+      AppendSlot<Slots>,
+      BoundScope
+    >;
+    function combinator<const Name extends string>(
+      name: Name,
+      description: string,
+      config?: Config,
+    ): <
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+      BoundScope extends CommandScope,
+    >(
+      self: SlashSubcommand<Opts, Slots, BoundScope> & SlotCapacityGuard<Slots>,
+    ) => SlashSubcommand<
+      AppendOption<Opts, Name, Value | Option.Option<Value>>,
+      AppendSlot<Slots>,
+      BoundScope
+    >;
+    function combinator<const Name extends string>(
+      name: Name,
+      description: string,
+      config?: Config,
+    ) {
+      return <
+        Opts extends object,
+        Slots extends ReadonlyArray<OptionSlot>,
+        BoundScope extends CommandScope,
+      >(
+        self: SlashSubcommand<Opts, Slots, BoundScope> & SlotCapacityGuard<Slots>,
+      ): SlashSubcommand<
+        AppendOption<Opts, Name, Value | Option.Option<Value>>,
+        AppendSlot<Slots>,
+        BoundScope
+      > => self[addLeafOptionSymbol](optionType, name, description, config, parse);
+    }
+
+    return combinator;
+  }
+
+  /**
+   * Pipeable combinator appending a `String` (`type: 3`) subcommand option.
+   */
+  static readonly string = SlashSubcommand.makePipeableOption<StringSlashOptionConfig, string>(
+    ApplicationCommandOptionType.enums.String,
+    parseStringOption,
+  );
+
+  /**
+   * Pipeable combinator appending an `Integer` (`type: 4`) subcommand option.
+   */
+  static readonly integer = SlashSubcommand.makePipeableOption<NumericSlashOptionConfig, number>(
+    ApplicationCommandOptionType.enums.Integer,
+    parseIntegerOption,
+  );
+
+  /**
+   * Pipeable combinator appending a floating-point `Number` (`type: 10`) subcommand option.
+   */
+  static readonly number = SlashSubcommand.makePipeableOption<NumericSlashOptionConfig, number>(
+    ApplicationCommandOptionType.enums.Number,
+    parseNumberOption,
+  );
+
+  /**
+   * Pipeable combinator appending a `Boolean` (`type: 5`) subcommand option.
+   */
+  static readonly boolean = SlashSubcommand.makePipeableOption<BaseSlashOptionConfig, boolean>(
+    ApplicationCommandOptionType.enums.Boolean,
+    parseBooleanOption,
+  );
+
+  /**
+   * Pipeable combinator appending a `User` (`type: 6`) subcommand option.
+   */
+  static readonly user = SlashSubcommand.makePipeableOption<
+    BaseSlashOptionConfig,
+    ResolvedUserOption
+  >(ApplicationCommandOptionType.enums.User, parseUserOption);
+
+  /**
+   * Pipeable combinator appending a `Channel` (`type: 7`) subcommand option.
+   */
+  static readonly channel = SlashSubcommand.makePipeableOption<
+    ChannelSlashOptionConfig,
+    ResolvedChannelOption
+  >(ApplicationCommandOptionType.enums.Channel, parseChannelOption);
+
+  /**
+   * Pipeable combinator appending a `Role` (`type: 8`) subcommand option.
+   */
+  static readonly role = SlashSubcommand.makePipeableOption<
+    BaseSlashOptionConfig,
+    ResolvedRoleOption
+  >(ApplicationCommandOptionType.enums.Role, parseRoleOption);
+
+  /**
+   * Pipeable combinator appending a `Mentionable` (`type: 9`) subcommand option.
+   */
+  static readonly mentionable = SlashSubcommand.makePipeableOption<
+    BaseSlashOptionConfig,
+    ResolvedMentionableOption
+  >(ApplicationCommandOptionType.enums.Mentionable, parseMentionableOption);
+
+  /**
+   * Pipeable combinator appending an `Attachment` (`type: 11`) subcommand option.
+   */
+  static readonly attachment = SlashSubcommand.makePipeableOption<
+    AttachmentSlashOptionConfig,
+    ResolvedAttachmentOption
+  >(ApplicationCommandOptionType.enums.Attachment, parseAttachmentOption);
+
+  protected override withOptions<NextOpts extends object>(
+    nextAccumulator: OptionAccumulator<NextOpts>,
+  ): SlashSubcommand<NextOpts, AppendSlot<Slots>, BoundScope> {
+    return new SlashSubcommand(
+      this.subcommandName,
+      this.subcommandDescription,
+      nextAccumulator,
+      this.localizations,
+    );
+  }
+
+  private withLocalizations(
+    patch: Partial<LocalizationSettings>,
+  ): SlashSubcommand<Opts, Slots, BoundScope> {
+    return new SlashSubcommand(
+      this.subcommandName,
+      this.subcommandDescription,
+      this.optionAccumulator,
+      { ...this.localizations, ...patch },
+    );
+  }
+
+  /**
+   * Configure localized subcommand names keyed by Discord `Locale`.
+   */
+  nameLocalizations(
+    localizations: LocalizationMap | null,
+  ): SlashSubcommand<Opts, Slots, BoundScope> {
+    return this.withLocalizations({
+      nameLocalizations: Option.some(cloneLocalizations(localizations)),
+    });
+  }
+
+  /**
+   * Configure localized subcommand descriptions keyed by Discord `Locale`.
+   */
+  descriptionLocalizations(
+    localizations: LocalizationMap | null,
+  ): SlashSubcommand<Opts, Slots, BoundScope> {
+    return this.withLocalizations({
+      descriptionLocalizations: Option.some(cloneLocalizations(localizations)),
+    });
+  }
+
+  /**
+   * Build the `ApplicationCommandOption` (`type: 1`) descriptor for this subcommand.
+   */
+  buildDefinition(): ApplicationCommandOption {
+    return buildNestedOptionDefinition(
+      ApplicationCommandOptionType.enums.SubCommand,
+      this.subcommandName,
+      this.subcommandDescription,
+      this.localizations,
+      this.optionAccumulator.descriptors,
+    );
+  }
+
+  /**
+   * Bind an Effect handler and command scope, producing a `CompiledSubcommand` ready for `SlashCommand` or `SlashSubcommandGroup`.
+   */
+  handle<
+    Scope extends AllowedSubcommandScope<BoundScope> = DefaultSubcommandScope<BoundScope>,
+    E = never,
+    R = never,
+  >(
+    handler: (
+      context: CommandContextFor<Scope>,
+      options: Opts,
+    ) => Effect.Effect<CreateInteractionResponseBody, E, R>,
+  ): CompiledSubcommand<Scope, E, R> {
+    const decode = this.optionAccumulator.decode;
+
+    return {
+      name: this.subcommandName,
+      descriptor: this.buildDefinition(),
+      execute: (context, data, options) =>
+        decode(data, options).pipe(Effect.flatMap((parsed) => handler(context, parsed))),
+    };
+  }
+}
+
+/**
+ * Empty draft builder returned by `SlashSubcommandGroup.make` before registering its first subcommand.
+ */
+export class SlashSubcommandGroupDraft<BoundScope extends CommandScope = never>
+  extends Pipeable.Class
+{
+  private readonly groupName: string;
+  private readonly groupDescription: string;
+  private readonly localizations: LocalizationSettings;
+
+  private constructor(name: string, description: string, localizations: LocalizationSettings) {
+    super();
+    this.groupName = name;
+    this.groupDescription = description;
+    this.localizations = localizations;
+  }
+
+  static [createSubcommandGroup]<BoundScope extends CommandScope = never>(
+    name: string,
+    description: string,
+  ): SlashSubcommandGroupDraft<BoundScope> {
+    return new SlashSubcommandGroupDraft(name, description, emptyLocalizations);
+  }
+
+  private withLocalizations(
+    patch: Partial<LocalizationSettings>,
+  ): SlashSubcommandGroupDraft<BoundScope> {
+    return new SlashSubcommandGroupDraft(this.groupName, this.groupDescription, {
+      ...this.localizations,
+      ...patch,
+    });
+  }
+
+  /**
+   * Configure localized subcommand group names keyed by Discord `Locale`.
+   */
+  nameLocalizations(localizations: LocalizationMap | null): SlashSubcommandGroupDraft<BoundScope> {
+    return this.withLocalizations({
+      nameLocalizations: Option.some(cloneLocalizations(localizations)),
+    });
+  }
+
+  /**
+   * Configure localized subcommand group descriptions keyed by Discord `Locale`.
+   */
+  descriptionLocalizations(
+    localizations: LocalizationMap | null,
+  ): SlashSubcommandGroupDraft<BoundScope> {
+    return this.withLocalizations({
+      descriptionLocalizations: Option.some(cloneLocalizations(localizations)),
+    });
+  }
+
+  /**
+   * Register the first compiled subcommand inside this group, fixing `Scope` and starting the 25-subcommand counter.
+   */
+  subcommand<SubScope extends AllowedSubcommandScope<BoundScope>, NewE = never, NewR = never>(
+    subcommand: CompiledSubcommand<SubScope, NewE, NewR>,
+  ): SlashSubcommandGroup<SubScope, NewE, NewR, readonly [OptionSlot]> {
+    return SlashSubcommandGroup[createSubcommandGroup](
+      this.groupName,
+      this.groupDescription,
+      this.localizations,
+      [subcommand],
+    );
+  }
+
+  /**
+   * Build the `ApplicationCommandOption` (`type: 2`) descriptor for this empty subcommand group.
+   */
+  buildDefinition(): ApplicationCommandOption {
+    return buildNestedOptionDefinition(
+      ApplicationCommandOptionType.enums.SubCommandGroup,
+      this.groupName,
+      this.groupDescription,
+      this.localizations,
+      [],
+    );
+  }
+}
+
+/**
+ * Immutable Effect typestate builder for Discord `SubCommandGroup` (`type: 2`) entries capped at 25 subcommands.
+ */
+export class SlashSubcommandGroup<
+  Scope extends CommandScope,
+  out E = never,
+  out R = never,
+  Slots extends ReadonlyArray<OptionSlot> = readonly [OptionSlot],
+>
+  extends Pipeable.Class
+{
+  private readonly groupName: string;
+  private readonly groupDescription: string;
+  private readonly localizations: LocalizationSettings;
+  private readonly entries: ReadonlyArray<CompiledSubcommand<Scope, E, R>>;
+
+  private constructor(
+    name: string,
+    description: string,
+    localizations: LocalizationSettings,
+    entries: ReadonlyArray<CompiledSubcommand<Scope, E, R>>,
+  ) {
+    super();
+    this.groupName = name;
+    this.groupDescription = description;
+    this.localizations = localizations;
+    this.entries = entries;
+  }
+
+  static [createSubcommandGroup]<Scope extends CommandScope, E, R>(
+    name: string,
+    description: string,
+    localizations: LocalizationSettings,
+    entries: ReadonlyArray<CompiledSubcommand<Scope, E, R>>,
+  ): SlashSubcommandGroup<Scope, E, R, readonly [OptionSlot]> {
+    return new SlashSubcommandGroup(name, description, localizations, entries);
+  }
+
+  /**
+   * Create an empty `SlashSubcommandGroupDraft` builder ready for `.subcommand(...)` registrations.
+   */
+  static make<Scope extends CommandScope = never>(
+    name: string,
+    description: string,
+  ): SlashSubcommandGroupDraft<Scope> {
+    return SlashSubcommandGroupDraft[createSubcommandGroup](name, description);
+  }
+
+  /**
+   * Pipeable combinator setting localized subcommand group names.
+   */
+  static nameLocalizations(localizations: LocalizationMap | null) {
+    return <Scope extends CommandScope, E, R, Slots extends ReadonlyArray<OptionSlot>>(
+      self: SlashSubcommandGroup<Scope, E, R, Slots>,
+    ): SlashSubcommandGroup<Scope, E, R, Slots> => self.nameLocalizations(localizations);
+  }
+
+  /**
+   * Pipeable combinator setting localized subcommand group descriptions.
+   */
+  static descriptionLocalizations(localizations: LocalizationMap | null) {
+    return <Scope extends CommandScope, E, R, Slots extends ReadonlyArray<OptionSlot>>(
+      self: SlashSubcommandGroup<Scope, E, R, Slots>,
+    ): SlashSubcommandGroup<Scope, E, R, Slots> => self.descriptionLocalizations(localizations);
+  }
+
+  /**
+   * Pipeable combinator extracting the `ApplicationCommandOption` (`type: 2`) descriptor.
+   */
+  static buildDefinition<Scope extends CommandScope, E, R, Slots extends ReadonlyArray<OptionSlot>>(
+    self: SlashSubcommandGroup<Scope, E, R, Slots>,
+  ): ApplicationCommandOption {
+    return self.buildDefinition();
+  }
+
+  private withLocalizations(
+    patch: Partial<LocalizationSettings>,
+  ): SlashSubcommandGroup<Scope, E, R, Slots> {
+    return new SlashSubcommandGroup(
+      this.groupName,
+      this.groupDescription,
+      { ...this.localizations, ...patch },
+      this.entries,
+    );
+  }
+
+  /**
+   * Configure localized subcommand group names keyed by Discord `Locale`.
+   */
+  nameLocalizations(
+    localizations: LocalizationMap | null,
+  ): SlashSubcommandGroup<Scope, E, R, Slots> {
+    return this.withLocalizations({
+      nameLocalizations: Option.some(cloneLocalizations(localizations)),
+    });
+  }
+
+  /**
+   * Configure localized subcommand group descriptions keyed by Discord `Locale`.
+   */
+  descriptionLocalizations(
+    localizations: LocalizationMap | null,
+  ): SlashSubcommandGroup<Scope, E, R, Slots> {
+    return this.withLocalizations({
+      descriptionLocalizations: Option.some(cloneLocalizations(localizations)),
+    });
+  }
+
+  /**
+   * Register an additional compiled subcommand inside this group, accumulating `E` and `R` and enforcing the 25-subcommand limit.
+   */
+  subcommand<NewE = never, NewR = never>(
+    this: SlashSubcommandGroup<Scope, E, R, Slots> & SlotCapacityGuard<Slots>,
+    subcommand: CompiledSubcommand<Scope, NewE, NewR>,
+  ): SlashSubcommandGroup<Scope, E | NewE, R | NewR, AppendSlot<Slots>> {
+    const widenedEntries: ReadonlyArray<CompiledSubcommand<Scope, E | NewE, R | NewR>> =
+      this.entries;
+
+    return new SlashSubcommandGroup(this.groupName, this.groupDescription, this.localizations, [
+      ...widenedEntries,
+      subcommand,
+    ]);
+  }
+
+  /**
+   * Build the `ApplicationCommandOption` (`type: 2`) descriptor for this subcommand group.
+   */
+  buildDefinition(): ApplicationCommandOption {
+    return buildNestedOptionDefinition(
+      ApplicationCommandOptionType.enums.SubCommandGroup,
+      this.groupName,
+      this.groupDescription,
+      this.localizations,
+      Arr.map(this.entries, (entry) => entry.descriptor),
+    );
+  }
+
+  /**
+   * Compile this group into its `ApplicationCommandOption` descriptor and subcommand entries.
+   */
+  compile(): CompiledSubcommandGroup<Scope, E, R> {
+    return {
+      name: this.groupName,
+      descriptor: this.buildDefinition(),
+      subcommands: this.entries,
+    };
+  }
+}
+
+interface SubcommandTarget<Scope extends CommandScope, out E, out R> {
+  readonly group: Option.Option<string>;
+  readonly subcommand: CompiledSubcommand<Scope, E, R>;
+}
+
+const matchesSubcommandTarget = <Scope extends CommandScope, E, R>(
+  target: SubcommandTarget<Scope, E, R>,
+  invoked: ResolvedSubcommand,
+): boolean =>
+  target.subcommand.name === invoked.name &&
+  Option.match(target.group, {
+    onNone: () => Option.isNone(invoked.group),
+    onSome: (groupName) => Option.isSome(invoked.group) && invoked.group.value === groupName,
+  });
+
+const failUnknownSubcommand = (
+  commandName: string,
+  invoked: Option.Option<ResolvedSubcommand>,
+): Effect.Effect<never, UnknownSubcommandError> =>
+  Option.match(invoked, {
+    onNone: () =>
+      Effect.fail(
+        new UnknownSubcommandError({
+          commandName,
+          subcommandName: "",
+        }),
+      ),
+    onSome: (sub) =>
+      Option.match(sub.group, {
+        onNone: () =>
+          Effect.fail(
+            new UnknownSubcommandError({
+              commandName,
+              subcommandName: sub.name,
+            }),
+          ),
+        onSome: (groupName) =>
+          Effect.fail(
+            new UnknownSubcommandError({
+              commandName,
+              subcommandName: sub.name,
+              groupName,
+            }),
+          ),
+      }),
+  });
+
+const dispatchSubcommandTargets = <Scope extends CommandScope, E, R>(
+  context: CommandContextFor<Scope>,
+  scope: Scope,
+  targets: ReadonlyArray<SubcommandTarget<Scope, E, R>>,
+): Effect.Effect<
+  CreateInteractionResponseBody,
+  SlashCommandRouterError | InteractionContextError | E,
+  R
+> =>
+  Match.value(context.data).pipe(
+    Match.when({ type: ApplicationCommandType.enums.ChatInput }, (chatData) => {
+      const invoked = getSubcommand(chatData);
+
+      return Option.flatMap(invoked, (resolved) =>
+        Arr.findFirst(targets, (target) => matchesSubcommandTarget(target, resolved)).pipe(
+          Option.map((target) => ({ target, resolved })),
+        ),
+      ).pipe(
+        Option.match({
+          onNone: () => failUnknownSubcommand(chatData.name, invoked),
+          onSome: ({ target, resolved }) =>
+            target.subcommand.execute(context, chatData, resolved.options),
+        }),
+      );
+    }),
+    Match.orElse(() =>
+      Effect.fail(
+        new InteractionContextError({
+          commandName: context.data.name,
+          scope,
+          reason: "SlashCommandRouter requires ChatInput command interaction data",
+        }),
+      ),
+    ),
+  );
+
+/**
+ * Immutable Effect typestate builder for subcommand-routed Discord `ChatInput` commands, capped at 25 top-level entries.
+ */
+export class SlashCommandRouter<
+  Scope extends CommandScope,
+  out E = never,
+  out R = never,
+  Slots extends ReadonlyArray<OptionSlot> = readonly [OptionSlot],
+>
+  extends Pipeable.Class
+{
+  private readonly adapter: ScopeAdapter<Scope>;
+  private readonly commandName: string;
+  private readonly commandDescription: string;
+  private readonly descriptors: ReadonlyArray<ApplicationCommandOption>;
+  private readonly targets: ReadonlyArray<SubcommandTarget<Scope, E, R>>;
+  private readonly settings: CommandSettings;
+
+  private constructor(
+    adapter: ScopeAdapter<Scope>,
+    commandName: string,
+    commandDescription: string,
+    descriptors: ReadonlyArray<ApplicationCommandOption>,
+    targets: ReadonlyArray<SubcommandTarget<Scope, E, R>>,
+    settings: CommandSettings,
+  ) {
+    super();
+    this.adapter = adapter;
+    this.commandName = commandName;
+    this.commandDescription = commandDescription;
+    this.descriptors = descriptors;
+    this.targets = targets;
+    this.settings = settings;
+  }
+
+  static [createSlashRouter]<Scope extends CommandScope, E, R>(
+    adapter: ScopeAdapter<Scope>,
+    commandName: string,
+    commandDescription: string,
+    settings: CommandSettings,
+    descriptor: ApplicationCommandOption,
+    targets: ReadonlyArray<SubcommandTarget<Scope, E, R>>,
+  ): SlashCommandRouter<Scope, E, R, readonly [OptionSlot]> {
+    return new SlashCommandRouter(
+      adapter,
+      commandName,
+      commandDescription,
+      [descriptor],
+      targets,
+      settings,
+    );
+  }
+
+  /**
+   * Pipeable combinator appending a compiled top-level subcommand.
+   */
+  static subcommand<Scope extends CommandScope, NewE = never, NewR = never>(
+    subcommand: CompiledSubcommand<Scope, NewE, NewR>,
+  ) {
+    return <E, R, Slots extends ReadonlyArray<OptionSlot>>(
+      self: SlashCommandRouter<Scope, E, R, Slots> & SlotCapacityGuard<Slots>,
+    ): SlashCommandRouter<Scope, E | NewE, R | NewR, AppendSlot<Slots>> =>
+      self[appendRouterSubcommand](subcommand);
+  }
+
+  /**
+   * Pipeable combinator appending a subcommand group.
+   */
+  static subcommandGroup<
+    Scope extends CommandScope,
+    NewE = never,
+    NewR = never,
+    GroupSlots extends NonEmptyOptionSlots = NonEmptyOptionSlots,
+  >(group: SlashSubcommandGroup<Scope, NewE, NewR, GroupSlots>) {
+    return <E, R, Slots extends ReadonlyArray<OptionSlot>>(
+      self: SlashCommandRouter<Scope, E, R, Slots> & SlotCapacityGuard<Slots>,
+    ): SlashCommandRouter<Scope, E | NewE, R | NewR, AppendSlot<Slots>> =>
+      self[appendRouterGroup](group);
+  }
+
+  /**
+   * Pipeable combinator extracting the `CreateApplicationCommandBody` definition.
+   */
+  static buildDefinition<Scope extends CommandScope, E, R, Slots extends ReadonlyArray<OptionSlot>>(
+    self: SlashCommandRouter<Scope, E, R, Slots>,
+  ): CreateApplicationCommandBody {
+    return self.buildDefinition();
+  }
+
+  /**
+   * Pipeable combinator compiling this router into a `CommandRoute` accepted by `InteractionRouter.make`.
+   */
+  static build<Scope extends CommandScope, E, R, Slots extends ReadonlyArray<OptionSlot>>(
+    self: SlashCommandRouter<Scope, E, R, Slots>,
+  ): CommandRoute<SlashCommandRouterError | InteractionContextError | E, R> {
+    return self.build();
+  }
+
+  private withSettings(patch: Partial<CommandSettings>): SlashCommandRouter<Scope, E, R, Slots> {
+    return new SlashCommandRouter(
+      this.adapter,
+      this.commandName,
+      this.commandDescription,
+      this.descriptors,
+      this.targets,
+      { ...this.settings, ...patch },
+    );
+  }
+
+  /**
+   * Set the default member permissions bitset required to invoke this command (or `null` for everyone).
+   */
+  defaultMemberPermissions(
+    permissions: PermissionFlags | null,
+  ): SlashCommandRouter<Scope, E, R, Slots> {
+    return this.withSettings({ defaultMemberPermissions: Option.some(permissions) });
+  }
+
+  /**
+   * Mark this command as age-restricted (`nsfw`).
+   */
+  nsfw(enabled = true): SlashCommandRouter<Scope, E, R, Slots> {
+    return this.withSettings({ nsfw: Option.some(enabled) });
+  }
+
+  /**
+   * Configure localized command names keyed by Discord `Locale`.
+   */
+  nameLocalizations(localizations: LocalizationMap | null): SlashCommandRouter<Scope, E, R, Slots> {
+    return this.withSettings({ nameLocalizations: Option.some(cloneLocalizations(localizations)) });
+  }
+
+  /**
+   * Configure localized command descriptions keyed by Discord `Locale`.
+   */
+  descriptionLocalizations(
+    localizations: LocalizationMap | null,
+  ): SlashCommandRouter<Scope, E, R, Slots> {
+    return this.withSettings({
+      descriptionLocalizations: Option.some(cloneLocalizations(localizations)),
+    });
+  }
+
+  /**
+   * Configure allowed `InteractionContextType` contexts for global command registration.
+   */
+  contexts(
+    contexts: ReadonlyArray<InteractionContextType>,
+  ): SlashCommandRouter<Scope, E, R, Slots> {
+    return this.withSettings({ contexts: Option.some([...contexts]) });
+  }
+
+  /**
+   * Configure allowed `ApplicationIntegrationType` installation contexts for global command registration.
+   */
+  integrationTypes(
+    integrationTypes: ReadonlyArray<ApplicationIntegrationType>,
+  ): SlashCommandRouter<Scope, E, R, Slots> {
+    return this.withSettings({ integrationTypes: Option.some([...integrationTypes]) });
+  }
+
+  /**
+   * Configure legacy `dm_permission` flag for command registration.
+   */
+  dmPermission(enabled: boolean | null): SlashCommandRouter<Scope, E, R, Slots> {
+    return this.withSettings({ dmPermission: Option.some(enabled) });
+  }
+
+  [appendRouterSubcommand]<NewE = never, NewR = never>(
+    subcommand: CompiledSubcommand<Scope, NewE, NewR>,
+  ): SlashCommandRouter<Scope, E | NewE, R | NewR, AppendSlot<Slots>> {
+    const widenedTargets: ReadonlyArray<SubcommandTarget<Scope, E | NewE, R | NewR>> = this.targets;
+
+    return new SlashCommandRouter(
+      this.adapter,
+      this.commandName,
+      this.commandDescription,
+      [...this.descriptors, subcommand.descriptor],
+      [...widenedTargets, { group: Option.none(), subcommand }],
+      this.settings,
+    );
+  }
+
+  [appendRouterGroup]<
+    NewE = never,
+    NewR = never,
+    GroupSlots extends NonEmptyOptionSlots = NonEmptyOptionSlots,
+  >(
+    group: SlashSubcommandGroup<Scope, NewE, NewR, GroupSlots>,
+  ): SlashCommandRouter<Scope, E | NewE, R | NewR, AppendSlot<Slots>> {
+    const compiled = group.compile();
+    const widenedTargets: ReadonlyArray<SubcommandTarget<Scope, E | NewE, R | NewR>> = this.targets;
+
+    const groupTargets: ReadonlyArray<SubcommandTarget<Scope, NewE, NewR>> = Arr.map(
+      compiled.subcommands,
+      (sub) => ({ group: Option.some(compiled.name), subcommand: sub }),
+    );
+
+    return new SlashCommandRouter(
+      this.adapter,
+      this.commandName,
+      this.commandDescription,
+      [...this.descriptors, compiled.descriptor],
+      [...widenedTargets, ...groupTargets],
+      this.settings,
+    );
+  }
+
+  /**
+   * Register a top-level compiled subcommand, accumulating `E | NewE` and `R | NewR`.
+   */
+  subcommand<NewE = never, NewR = never>(
+    this: SlashCommandRouter<Scope, E, R, Slots> & SlotCapacityGuard<Slots>,
+    subcommand: CompiledSubcommand<Scope, NewE, NewR>,
+  ): SlashCommandRouter<Scope, E | NewE, R | NewR, AppendSlot<Slots>> {
+    return this[appendRouterSubcommand](subcommand);
+  }
+
+  /**
+   * Register a subcommand group, accumulating `E | NewE` and `R | NewR`.
+   */
+  subcommandGroup<
+    NewE = never,
+    NewR = never,
+    GroupSlots extends NonEmptyOptionSlots = NonEmptyOptionSlots,
+  >(
+    this: SlashCommandRouter<Scope, E, R, Slots> & SlotCapacityGuard<Slots>,
+    group: SlashSubcommandGroup<Scope, NewE, NewR, GroupSlots>,
+  ): SlashCommandRouter<Scope, E | NewE, R | NewR, AppendSlot<Slots>> {
+    return this[appendRouterGroup](group);
+  }
 
   /**
    * Build the `CreateApplicationCommandBody` payload suitable for `InteractionRouter` command sync.
    */
   buildDefinition(): CreateApplicationCommandBody {
-    const definition: Struct.Mutable<CreateApplicationCommandBody> = {
-      name: this.commandName,
-      description: this.commandDescription,
-      type: ApplicationCommandType.enums.ChatInput,
-    };
+    return buildChatInputDefinition(
+      this.commandName,
+      this.commandDescription,
+      this.descriptors,
+      this.settings,
+    );
+  }
 
-    if (Arr.isReadonlyArrayNonEmpty(this.descriptors)) {
-      definition.options = [...this.descriptors];
+  /**
+   * Compile all registered subcommands and groups into a `CommandRoute` accepted by `InteractionRouter.make`.
+   */
+  build(): CommandRoute<SlashCommandRouterError | InteractionContextError | E, R> {
+    const scope = this.adapter.scope;
+    const targets = this.targets;
+
+    return this.adapter.toRoute(this.buildDefinition(), (context) =>
+      dispatchSubcommandTargets(context, scope, targets),
+    );
+  }
+}
+
+/**
+ * Immutable Effect typestate builder for Discord `ChatInput` slash commands with compile-time option and scope inference.
+ */
+export class SlashCommand<
+  Scope extends CommandScope,
+  Opts extends object = Record<never, never>,
+  Slots extends ReadonlyArray<OptionSlot> = readonly [],
+> extends LeafOptionBuilder<"command", Scope, Opts, Slots> {
+  private readonly adapter: ScopeAdapter<Scope>;
+  private readonly commandName: string;
+  private readonly commandDescription: string;
+  private readonly settings: CommandSettings;
+
+  private constructor(
+    adapter: ScopeAdapter<Scope>,
+    commandName: string,
+    commandDescription: string,
+    optionAccumulator: OptionAccumulator<Opts>,
+    settings: CommandSettings,
+  ) {
+    super(optionAccumulator);
+    this.adapter = adapter;
+    this.commandName = commandName;
+    this.commandDescription = commandDescription;
+    this.settings = settings;
+  }
+
+  /**
+   * Create a guild-scoped slash command builder whose handler receives `GuildCommandContext`.
+   */
+  static guild(
+    name: string,
+    description: string,
+  ): SlashCommand<"guild", Record<never, never>, readonly []> {
+    return new SlashCommand(
+      guildScopeAdapter,
+      name,
+      description,
+      emptyOptionAccumulator,
+      emptySettings,
+    );
+  }
+
+  /**
+   * Create a bot-DM-scoped slash command builder whose handler receives `DmCommandContext`.
+   */
+  static dm(
+    name: string,
+    description: string,
+  ): SlashCommand<"dm", Record<never, never>, readonly []> {
+    return new SlashCommand(
+      dmScopeAdapter,
+      name,
+      description,
+      emptyOptionAccumulator,
+      emptySettings,
+    );
+  }
+
+  /**
+   * Create a global-scoped slash command builder whose handler receives `GlobalCommandContext`.
+   */
+  static global(
+    name: string,
+    description: string,
+  ): SlashCommand<"global", Record<never, never>, readonly []> {
+    return new SlashCommand(
+      globalScopeAdapter,
+      name,
+      description,
+      emptyOptionAccumulator,
+      emptySettings,
+    );
+  }
+
+  /**
+   * Pipeable combinator setting `defaultMemberPermissions`.
+   */
+  static defaultMemberPermissions(permissions: PermissionFlags | null) {
+    return <
+      Scope extends CommandScope,
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+    >(
+      self: SlashCommand<Scope, Opts, Slots>,
+    ): SlashCommand<Scope, Opts, Slots> => self.defaultMemberPermissions(permissions);
+  }
+
+  /**
+   * Pipeable combinator marking a command as age-restricted (`nsfw`).
+   */
+  static nsfw(enabled = true) {
+    return <
+      Scope extends CommandScope,
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+    >(
+      self: SlashCommand<Scope, Opts, Slots>,
+    ): SlashCommand<Scope, Opts, Slots> => self.nsfw(enabled);
+  }
+
+  /**
+   * Pipeable combinator setting localized command names.
+   */
+  static nameLocalizations(localizations: LocalizationMap | null) {
+    return <
+      Scope extends CommandScope,
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+    >(
+      self: SlashCommand<Scope, Opts, Slots>,
+    ): SlashCommand<Scope, Opts, Slots> => self.nameLocalizations(localizations);
+  }
+
+  /**
+   * Pipeable combinator setting localized command descriptions.
+   */
+  static descriptionLocalizations(localizations: LocalizationMap | null) {
+    return <
+      Scope extends CommandScope,
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+    >(
+      self: SlashCommand<Scope, Opts, Slots>,
+    ): SlashCommand<Scope, Opts, Slots> => self.descriptionLocalizations(localizations);
+  }
+
+  /**
+   * Pipeable combinator setting allowed `InteractionContextType` contexts.
+   */
+  static contexts(contexts: ReadonlyArray<InteractionContextType>) {
+    return <
+      Scope extends CommandScope,
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+    >(
+      self: SlashCommand<Scope, Opts, Slots>,
+    ): SlashCommand<Scope, Opts, Slots> => self.contexts(contexts);
+  }
+
+  /**
+   * Pipeable combinator setting allowed `ApplicationIntegrationType` installation contexts.
+   */
+  static integrationTypes(integrationTypes: ReadonlyArray<ApplicationIntegrationType>) {
+    return <
+      Scope extends CommandScope,
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+    >(
+      self: SlashCommand<Scope, Opts, Slots>,
+    ): SlashCommand<Scope, Opts, Slots> => self.integrationTypes(integrationTypes);
+  }
+
+  /**
+   * Pipeable combinator setting legacy `dmPermission`.
+   */
+  static dmPermission(enabled: boolean | null) {
+    return <
+      Scope extends CommandScope,
+      Opts extends object,
+      Slots extends ReadonlyArray<OptionSlot>,
+    >(
+      self: SlashCommand<Scope, Opts, Slots>,
+    ): SlashCommand<Scope, Opts, Slots> => self.dmPermission(enabled);
+  }
+
+  private static makePipeableOption<Config extends BaseSlashOptionConfig, Value>(
+    optionType: ApplicationCommandOptionType,
+    parse: LeafOptionParser<Value>,
+  ): StaticCommandOptionPipeable<Config, Value> {
+    function combinator<const Name extends string>(
+      name: Name,
+      description: string,
+      config: RequiredSlashOptionConfig<Config>,
+    ): <Scope extends CommandScope, Opts extends object, Slots extends ReadonlyArray<OptionSlot>>(
+      self: SlashCommand<Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+    ) => SlashCommand<Scope, AppendOption<Opts, Name, Value>, AppendSlot<Slots>>;
+    function combinator<const Name extends string>(
+      name: Name,
+      description: string,
+      config?: OptionalSlashOptionConfig<Config>,
+    ): <Scope extends CommandScope, Opts extends object, Slots extends ReadonlyArray<OptionSlot>>(
+      self: SlashCommand<Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+    ) => SlashCommand<Scope, AppendOption<Opts, Name, Option.Option<Value>>, AppendSlot<Slots>>;
+    function combinator<const Name extends string>(
+      name: Name,
+      description: string,
+      config?: Config,
+    ): <Scope extends CommandScope, Opts extends object, Slots extends ReadonlyArray<OptionSlot>>(
+      self: SlashCommand<Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+    ) => SlashCommand<
+      Scope,
+      AppendOption<Opts, Name, Value | Option.Option<Value>>,
+      AppendSlot<Slots>
+    >;
+    function combinator<const Name extends string>(
+      name: Name,
+      description: string,
+      config?: Config,
+    ) {
+      return <
+        Scope extends CommandScope,
+        Opts extends object,
+        Slots extends ReadonlyArray<OptionSlot>,
+      >(
+        self: SlashCommand<Scope, Opts, Slots> & SlotCapacityGuard<Slots>,
+      ): SlashCommand<
+        Scope,
+        AppendOption<Opts, Name, Value | Option.Option<Value>>,
+        AppendSlot<Slots>
+      > => self[addLeafOptionSymbol](optionType, name, description, config, parse);
     }
 
-    if (Option.isSome(this.settings.nameLocalizations)) {
-      definition.nameLocalizations = cloneLocalizations(this.settings.nameLocalizations.value);
-    }
+    return combinator;
+  }
 
-    if (Option.isSome(this.settings.descriptionLocalizations)) {
-      definition.descriptionLocalizations = cloneLocalizations(
-        this.settings.descriptionLocalizations.value,
-      );
-    }
+  /**
+   * Pipeable combinator appending a `String` (`type: 3`) command option.
+   */
+  static readonly string = SlashCommand.makePipeableOption<StringSlashOptionConfig, string>(
+    ApplicationCommandOptionType.enums.String,
+    parseStringOption,
+  );
 
-    if (Option.isSome(this.settings.defaultMemberPermissions)) {
-      definition.defaultMemberPermissions = this.settings.defaultMemberPermissions.value;
-    }
+  /**
+   * Pipeable combinator appending an `Integer` (`type: 4`) command option.
+   */
+  static readonly integer = SlashCommand.makePipeableOption<NumericSlashOptionConfig, number>(
+    ApplicationCommandOptionType.enums.Integer,
+    parseIntegerOption,
+  );
 
-    if (Option.isSome(this.settings.dmPermission)) {
-      definition.dmPermission = this.settings.dmPermission.value;
-    }
+  /**
+   * Pipeable combinator appending a floating-point `Number` (`type: 10`) command option.
+   */
+  static readonly number = SlashCommand.makePipeableOption<NumericSlashOptionConfig, number>(
+    ApplicationCommandOptionType.enums.Number,
+    parseNumberOption,
+  );
 
-    if (Option.isSome(this.settings.nsfw)) {
-      definition.nsfw = this.settings.nsfw.value;
-    }
+  /**
+   * Pipeable combinator appending a `Boolean` (`type: 5`) command option.
+   */
+  static readonly boolean = SlashCommand.makePipeableOption<BaseSlashOptionConfig, boolean>(
+    ApplicationCommandOptionType.enums.Boolean,
+    parseBooleanOption,
+  );
 
-    if (Option.isSome(this.settings.contexts)) {
-      definition.contexts = [...this.settings.contexts.value];
-    }
+  /**
+   * Pipeable combinator appending a `User` (`type: 6`) command option.
+   */
+  static readonly user = SlashCommand.makePipeableOption<BaseSlashOptionConfig, ResolvedUserOption>(
+    ApplicationCommandOptionType.enums.User,
+    parseUserOption,
+  );
 
-    if (Option.isSome(this.settings.integrationTypes)) {
-      definition.integrationTypes = [...this.settings.integrationTypes.value];
-    }
+  /**
+   * Pipeable combinator appending a `Channel` (`type: 7`) command option.
+   */
+  static readonly channel = SlashCommand.makePipeableOption<
+    ChannelSlashOptionConfig,
+    ResolvedChannelOption
+  >(ApplicationCommandOptionType.enums.Channel, parseChannelOption);
 
-    return definition;
+  /**
+   * Pipeable combinator appending a `Role` (`type: 8`) command option.
+   */
+  static readonly role = SlashCommand.makePipeableOption<BaseSlashOptionConfig, ResolvedRoleOption>(
+    ApplicationCommandOptionType.enums.Role,
+    parseRoleOption,
+  );
+
+  /**
+   * Pipeable combinator appending a `Mentionable` (`type: 9`) command option.
+   */
+  static readonly mentionable = SlashCommand.makePipeableOption<
+    BaseSlashOptionConfig,
+    ResolvedMentionableOption
+  >(ApplicationCommandOptionType.enums.Mentionable, parseMentionableOption);
+
+  /**
+   * Pipeable combinator appending an `Attachment` (`type: 11`) command option.
+   */
+  static readonly attachment = SlashCommand.makePipeableOption<
+    AttachmentSlashOptionConfig,
+    ResolvedAttachmentOption
+  >(ApplicationCommandOptionType.enums.Attachment, parseAttachmentOption);
+
+  /**
+   * Pipeable combinator transitioning an option-free `SlashCommand` into a `SlashCommandRouter` with its first subcommand.
+   */
+  static subcommand<Scope extends CommandScope, E = never, R = never>(
+    subcommand: CompiledSubcommand<Scope, E, R>,
+  ) {
+    return (
+      self: SlashCommand<Scope, Record<never, never>, readonly []>,
+    ): SlashCommandRouter<Scope, E, R, readonly [OptionSlot]> => self.subcommand(subcommand);
+  }
+
+  /**
+   * Pipeable combinator transitioning an option-free `SlashCommand` into a `SlashCommandRouter` with its first subcommand group.
+   */
+  static subcommandGroup<
+    Scope extends CommandScope,
+    E = never,
+    R = never,
+    GroupSlots extends NonEmptyOptionSlots = NonEmptyOptionSlots,
+  >(group: SlashSubcommandGroup<Scope, E, R, GroupSlots>) {
+    return (
+      self: SlashCommand<Scope, Record<never, never>, readonly []>,
+    ): SlashCommandRouter<Scope, E, R, readonly [OptionSlot]> => self.subcommandGroup(group);
+  }
+
+  /**
+   * Pipeable combinator extracting the `CreateApplicationCommandBody` definition.
+   */
+  static buildDefinition<
+    Scope extends CommandScope,
+    Opts extends object,
+    Slots extends ReadonlyArray<OptionSlot>,
+  >(self: SlashCommand<Scope, Opts, Slots>): CreateApplicationCommandBody {
+    return self.buildDefinition();
+  }
+
+  protected override withOptions<NextOpts extends object>(
+    nextAccumulator: OptionAccumulator<NextOpts>,
+  ): SlashCommand<Scope, NextOpts, AppendSlot<Slots>> {
+    return new SlashCommand(
+      this.adapter,
+      this.commandName,
+      this.commandDescription,
+      nextAccumulator,
+      this.settings,
+    );
+  }
+
+  private withSettings(patch: Partial<CommandSettings>): SlashCommand<Scope, Opts, Slots> {
+    return new SlashCommand(
+      this.adapter,
+      this.commandName,
+      this.commandDescription,
+      this.optionAccumulator,
+      { ...this.settings, ...patch },
+    );
+  }
+
+  /**
+   * Set the default member permissions bitset required to invoke this command (or `null` for everyone).
+   */
+  defaultMemberPermissions(permissions: PermissionFlags | null): SlashCommand<Scope, Opts, Slots> {
+    return this.withSettings({ defaultMemberPermissions: Option.some(permissions) });
+  }
+
+  /**
+   * Mark this command as age-restricted (`nsfw`).
+   */
+  nsfw(enabled = true): SlashCommand<Scope, Opts, Slots> {
+    return this.withSettings({ nsfw: Option.some(enabled) });
+  }
+
+  /**
+   * Configure localized command names keyed by Discord `Locale`.
+   */
+  nameLocalizations(localizations: LocalizationMap | null): SlashCommand<Scope, Opts, Slots> {
+    return this.withSettings({ nameLocalizations: Option.some(cloneLocalizations(localizations)) });
+  }
+
+  /**
+   * Configure localized command descriptions keyed by Discord `Locale`.
+   */
+  descriptionLocalizations(
+    localizations: LocalizationMap | null,
+  ): SlashCommand<Scope, Opts, Slots> {
+    return this.withSettings({
+      descriptionLocalizations: Option.some(cloneLocalizations(localizations)),
+    });
+  }
+
+  /**
+   * Configure allowed `InteractionContextType` contexts for global command registration.
+   */
+  contexts(contexts: ReadonlyArray<InteractionContextType>): SlashCommand<Scope, Opts, Slots> {
+    return this.withSettings({ contexts: Option.some([...contexts]) });
+  }
+
+  /**
+   * Configure allowed `ApplicationIntegrationType` installation contexts for global command registration.
+   */
+  integrationTypes(
+    integrationTypes: ReadonlyArray<ApplicationIntegrationType>,
+  ): SlashCommand<Scope, Opts, Slots> {
+    return this.withSettings({ integrationTypes: Option.some([...integrationTypes]) });
+  }
+
+  /**
+   * Configure legacy `dm_permission` flag for command registration.
+   */
+  dmPermission(enabled: boolean | null): SlashCommand<Scope, Opts, Slots> {
+    return this.withSettings({ dmPermission: Option.some(enabled) });
+  }
+
+  /**
+   * Transition an option-free `SlashCommand` into a `SlashCommandRouter` by registering its first subcommand.
+   */
+  subcommand<E = never, R = never>(
+    this: SlashCommand<Scope, Record<never, never>, readonly []>,
+    subcommand: CompiledSubcommand<Scope, E, R>,
+  ): SlashCommandRouter<Scope, E, R, readonly [OptionSlot]> {
+    return SlashCommandRouter[createSlashRouter](
+      this.adapter,
+      this.commandName,
+      this.commandDescription,
+      this.settings,
+      subcommand.descriptor,
+      [{ group: Option.none(), subcommand }],
+    );
+  }
+
+  /**
+   * Transition an option-free `SlashCommand` into a `SlashCommandRouter` by registering its first subcommand group.
+   */
+  subcommandGroup<
+    E = never,
+    R = never,
+    GroupSlots extends NonEmptyOptionSlots = NonEmptyOptionSlots,
+  >(
+    this: SlashCommand<Scope, Record<never, never>, readonly []>,
+    group: SlashSubcommandGroup<Scope, E, R, GroupSlots>,
+  ): SlashCommandRouter<Scope, E, R, readonly [OptionSlot]> {
+    const compiled = group.compile();
+
+    return SlashCommandRouter[createSlashRouter](
+      this.adapter,
+      this.commandName,
+      this.commandDescription,
+      this.settings,
+      compiled.descriptor,
+      Arr.map(compiled.subcommands, (sub) => ({
+        group: Option.some(compiled.name),
+        subcommand: sub,
+      })),
+    );
+  }
+
+  /**
+   * Build the `CreateApplicationCommandBody` payload suitable for `InteractionRouter` command sync.
+   */
+  buildDefinition(): CreateApplicationCommandBody {
+    return buildChatInputDefinition(
+      this.commandName,
+      this.commandDescription,
+      this.optionAccumulator.descriptors,
+      this.settings,
+    );
   }
 
   /**
@@ -1646,9 +2818,10 @@ export class SlashCommand<Scope extends CommandScope, Opts extends object = Reco
     ) => Effect.Effect<CreateInteractionResponseBody, E, R>,
   ): CommandRoute<SlashCommandOptionError | InteractionContextError | E, R> {
     const scope = this.adapter.scope;
+    const decode = this.optionAccumulator.decode;
 
     return this.adapter.toRoute(this.buildDefinition(), (context) =>
-      extractChatInputOptions(context.data, scope, this.decodeOptions).pipe(
+      extractChatInputOptions(context.data, scope, decode).pipe(
         Effect.flatMap((options) => handler(context, options)),
       ),
     );
@@ -1660,10 +2833,16 @@ const extractChatInputOptions = <Opts>(
   scope: CommandScope,
   decodeOptions: (
     chatData: ChatInputCommandInteractionData,
+    options: ReadonlyArray<ApplicationCommandInteractionDataOption>,
   ) => Effect.Effect<Opts, SlashCommandOptionError>,
 ): Effect.Effect<Opts, SlashCommandOptionError | InteractionContextError> =>
   Match.value(data).pipe(
-    Match.when({ type: ApplicationCommandType.enums.ChatInput }, (chat) => decodeOptions(chat)),
+    Match.when({ type: ApplicationCommandType.enums.ChatInput }, (chat) =>
+      decodeOptions(
+        chat,
+        Option.getOrElse(Option.fromUndefinedOr(chat.options), () => []),
+      ),
+    ),
     Match.orElse(() =>
       Effect.fail(
         new InteractionContextError({

@@ -4,6 +4,12 @@ export * from "./router";
 
 export * from "./collector";
 
+export * from "./context-menu";
+
+export * from "./response";
+
 export * from "./slash";
+
+export * from "./sync";
 
 export * from "./http";
