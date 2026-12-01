@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { DateTime, Schema } from "effect";
 
-import { ChannelId } from "@/model/channel";
-import { EmojiId } from "@/model/emoji";
-import { CommandId } from "@/model/interaction";
-import { RoleId } from "@/model/role";
-import { UserId } from "@/model/user";
+import { ChannelId } from "#model/channel";
+import { EmojiId } from "#model/emoji";
+import { CommandId } from "#model/interaction";
+import { RoleId } from "#model/role";
+import { UserId } from "#model/user";
 import {
   TimestampStyle,
   TimestampStyles,
@@ -21,7 +21,7 @@ import {
   spoiler,
   timestamp,
   userMention,
-} from "@/util";
+} from "#util";
 
 const userId = Schema.decodeSync(UserId)("80351110224678912");
 const channelId = Schema.decodeSync(ChannelId)("300000000000000001");

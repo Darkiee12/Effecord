@@ -1,5 +1,5 @@
 import { HashMap } from "effect";
-import * as BitSet from "@/util/bitset";
+import * as BitSet from "#util/bitset";
 
 const _UserFlag = HashMap.fromIterable([
   ["Staff", 1 << 0],

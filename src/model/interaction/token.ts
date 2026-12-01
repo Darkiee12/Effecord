@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { redactedFromValue } from "@/model/redacted";
+import { redactedFromValue } from "#model/redacted";
 
 export const InteractionToken = redactedFromValue(
   Schema.String.check(

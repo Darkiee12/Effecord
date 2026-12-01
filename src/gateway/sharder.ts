@@ -1,16 +1,16 @@
 import { Context, Effect, Layer, Option, PubSub, Schema, Semaphore, Stream } from "effect";
 
-import { DiscordConfig } from "@/config";
-import type { ChannelId } from "@/model/channel";
-import type { GuildId } from "@/model/guild";
+import { DiscordConfig } from "#config";
+import type { ChannelId } from "#model/channel";
+import type { GuildId } from "#model/guild";
 import {
   GatewayOpcode as Op,
   LargeThreshold,
   type GatewayCommand,
   type GatewayEvent,
   type PresenceData,
-} from "@/model/gateway";
-import { DiscordRest } from "@/rest/client";
+} from "#model/gateway";
+import { DiscordRest } from "#rest/client";
 import { GatewayConfigurationError, GatewayDiscoveryError, GatewaySendError } from "./error";
 import { IdentifyLimiter } from "./identify-limiter";
 import { startShard, type Shard, type ShardRestartOptions, type ShardSnapshot } from "./shard";

@@ -8,27 +8,27 @@ import {
   type ResolvedMessageTarget,
   type ResolvedUserTarget,
   UserCommand,
-} from "@/interactions/context-menu";
+} from "#interactions/context-menu";
 import {
   type CommandRoute,
   InteractionContextError,
   InteractionRouter,
-} from "@/interactions/router";
-import { SlashCommand, type SlashCommandOptionError } from "@/interactions/slash";
-import { ApplicationId, ApplicationIntegrationType } from "@/model/application";
-import { type Channel, type DMChannel, type GuildMessageChannel } from "@/model/channel";
-import { GuildId, type GuildMember } from "@/model/guild";
+} from "#interactions/router";
+import { SlashCommand, type SlashCommandOptionError } from "#interactions/slash";
+import { ApplicationId, ApplicationIntegrationType } from "#model/application";
+import { type Channel, type DMChannel, type GuildMessageChannel } from "#model/channel";
+import { GuildId, type GuildMember } from "#model/guild";
 import {
   ApplicationCommandInteraction,
   ApplicationCommandType,
   Interaction,
   InteractionCallbackType,
   InteractionContextType,
-} from "@/model/interaction";
-import { type Message, MessageId } from "@/model/message";
-import { Permission } from "@/model/permission";
-import { type User, UserId } from "@/model/user";
-import { CreateApplicationCommandBody, DISCORD_API_URL, DiscordRest } from "@/rest";
+} from "#model/interaction";
+import { type Message, MessageId } from "#model/message";
+import { Permission } from "#model/permission";
+import { type User, UserId } from "#model/user";
+import { CreateApplicationCommandBody, DISCORD_API_URL, DiscordRest } from "#rest";
 
 const timestamp = "2026-01-01T00:00:00.000Z";
 const applicationId = Schema.decodeSync(ApplicationId)("920000000000000001");

@@ -3,7 +3,7 @@ import * as zlib from "node:zlib";
 import { Buffer } from "node:buffer";
 import { Effect, type Scope } from "effect";
 
-import type { GatewayCompression } from "@/gateway/compression";
+import type { GatewayCompression } from "#gateway/compression";
 
 type CompressedKind = Exclude<GatewayCompression, "none">;
 

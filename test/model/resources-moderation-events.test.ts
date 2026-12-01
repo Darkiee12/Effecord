@@ -1,13 +1,13 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import { Schema } from "effect";
-import { AuditLog, AuditLogEntry, AuditLogEvent, OptionalAuditEntryInfo } from "@/model/audit-log";
+import { AuditLog, AuditLogEntry, AuditLogEvent, OptionalAuditEntryInfo } from "#model/audit-log";
 import {
   AutoModerationActionType,
   AutoModerationEventType,
   AutoModerationRule,
   AutoModerationTriggerType,
   KeywordPresetType,
-} from "@/model/automod";
+} from "#model/automod";
 import {
   GuildScheduledEvent,
   RecurrenceFrequency,
@@ -16,12 +16,12 @@ import {
   ScheduledEventEntityType,
   ScheduledEventPrivacyLevel,
   ScheduledEventStatus,
-} from "@/model/scheduled-event";
-import { StageInstance, StagePrivacyLevel } from "@/model/stage";
-import { Entitlement, EntitlementType, Sku, SkuFlags, SkuType } from "@/model/entitlement";
-import { GuildOnboarding, OnboardingMode, OnboardingPromptType } from "@/model/guild/onboarding";
-import { SoundboardSound } from "@/model/guild/soundboard";
-import { GuildTemplate } from "@/model/guild/template";
+} from "#model/scheduled-event";
+import { StageInstance, StagePrivacyLevel } from "#model/stage";
+import { Entitlement, EntitlementType, Sku, SkuFlags, SkuType } from "#model/entitlement";
+import { GuildOnboarding, OnboardingMode, OnboardingPromptType } from "#model/guild/onboarding";
+import { SoundboardSound } from "#model/guild/soundboard";
+import { GuildTemplate } from "#model/guild/template";
 
 describe("audit log resource", () => {
   const entryWire: typeof AuditLogEntry.Encoded = {
@@ -177,7 +177,7 @@ describe("scheduled events and stage instances", () => {
     expect(stage.privacyLevel).toBe(StagePrivacyLevel.enums.GuildOnly);
     expect(Schema.encodeSync(StageInstance)(stage)).toEqual(wire);
     expectTypeOf<StageInstance["guildScheduledEventId"]>().toEqualTypeOf<
-      import("@/model/scheduled-event").ScheduledEventId | null
+      import("#model/scheduled-event").ScheduledEventId | null
     >();
   });
 });

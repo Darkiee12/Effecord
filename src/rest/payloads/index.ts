@@ -4,7 +4,7 @@ export { CreateAutoModRuleBody, EditAutoModRuleBody } from "./automod";
 
 export { BulkBanBody, CreateGuildBanBody, ListGuildBansQuery } from "./bans";
 
-export { AutoArchiveDuration, ForumTagInput } from "@/model/channel";
+export { AutoArchiveDuration, ForumTagInput } from "#model/channel";
 
 export {
   ArchivedThreadsResponse,

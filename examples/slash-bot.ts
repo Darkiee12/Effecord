@@ -1,28 +1,21 @@
 import { Array as Arr, Console, Duration, Effect, Layer, Option, Schema, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
 import {
-  type CommandRoute,
   Components,
   DiscordClient,
   DiscordGateway,
   DiscordRest,
   EmbedBuilder,
   GuildId,
-  type InteractionContextError,
   InteractionFollowup,
-  type InteractionFollowupClient,
   InteractionResponse,
   InteractionRouter,
   makeGatewayIntents,
   MessageModels,
-  type MissingCommandTargetError,
   ModalBuilder,
   SlashCommand,
-  type SlashCommandRouterError,
   SlashSubcommand,
   SlashSubcommandGroup,
-  syncGlobalIfChanged,
-  syncGuildIfChanged,
   UserCommand,
 } from "effecord";
 
@@ -134,21 +127,8 @@ const inspectUserCommand = UserCommand.guild("Inspect User").handle((ctx, target
   }),
 );
 
-type FollowupSendError = Effect.Error<ReturnType<InteractionFollowupClient["send"]>>;
-
-type BotCommandError =
-  | SlashCommandRouterError
-  | MissingCommandTargetError
-  | InteractionContextError
-  | FollowupSendError;
-
-const commands: ReadonlyArray<CommandRoute<BotCommandError, DiscordGateway | DiscordRest>> = [
-  botCommand,
-  inspectUserCommand,
-];
-
 const router = InteractionRouter.make({
-  commands,
+  commands: [botCommand, inspectUserCommand],
   onError: (error) => Console.error("Interaction handler failed", error),
 });
 
@@ -163,10 +143,10 @@ const program = Effect.gen(function* () {
 
   if (Option.isSome(targetGuildId)) {
     const guildId = yield* Schema.decodeEffect(GuildId)(targetGuildId.value);
-    const sync = yield* syncGuildIfChanged(commands, application.id, guildId);
+    const sync = yield* router.syncGuildIfChanged(application.id, guildId);
     yield* Console.log(`Guild command sync updated=${sync.updated} count=${sync.commands.length}`);
   } else {
-    const sync = yield* syncGlobalIfChanged(commands, application.id);
+    const sync = yield* router.syncGlobalIfChanged(application.id);
     yield* Console.log(`Global command sync updated=${sync.updated} count=${sync.commands.length}`);
   }
 

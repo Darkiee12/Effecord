@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import { ChannelId } from "@/model/channel";
-import { EmojiId } from "@/model/emoji";
+import { ChannelId } from "#model/channel";
+import { EmojiId } from "#model/emoji";
 
 export const WelcomeScreenChannel = Schema.Struct({
   channelId: ChannelId,

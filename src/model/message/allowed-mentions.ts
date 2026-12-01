@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import { RoleId } from "@/model/role/id";
-import { UserId } from "@/model/user";
+import { RoleId } from "#model/role/id";
+import { UserId } from "#model/user";
 
 // https://docs.discord.com/developers/resources/message#allowed-mentions-object-allowed-mention-types
 export const AllowedMentionType = Schema.Literals(["roles", "users", "everyone"]);

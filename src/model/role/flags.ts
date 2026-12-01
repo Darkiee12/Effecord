@@ -1,5 +1,5 @@
 import { HashMap } from "effect";
-import * as BitSet from "@/util/bitset";
+import * as BitSet from "#util/bitset";
 
 export const RoleFlag = HashMap.fromIterable([["InPrompt", 1 << 0]] as const);
 

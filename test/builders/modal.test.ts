@@ -1,13 +1,13 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import { Effect, Result, Schema } from "effect";
 
-import { Components, ModalBuilder, ModalValidationError } from "@/builders";
-import { InteractionCallbackType } from "@/model/interaction";
-import { TextInputStyle } from "@/model/message";
+import { Components, ModalBuilder, ModalValidationError } from "#builders";
+import { InteractionCallbackType } from "#model/interaction";
+import { TextInputStyle } from "#model/message";
 import {
   CreateInteractionResponseBody,
   InteractionModalCallbackData,
-} from "@/rest/payloads/interactions";
+} from "#rest/payloads/interactions";
 
 describe("ModalBuilder", () => {
   test("builds V2 label-wrapped inputs, modal-only components, and legacy action rows", () => {

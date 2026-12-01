@@ -1,5 +1,5 @@
 import { HashMap } from "effect";
-import * as BitSet from "@/util/bitset";
+import * as BitSet from "#util/bitset";
 
 // https://docs.discord.com/developers/events/gateway#list-of-intents
 export const GatewayIntent = HashMap.fromIterable([

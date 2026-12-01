@@ -1,7 +1,7 @@
 import { Array as Arr, Option, Schema } from "effect";
 
-import { ChannelId } from "@/model/channel";
-import { GuildMember } from "@/model/guild";
+import { ChannelId } from "#model/channel";
+import { GuildMember } from "#model/guild";
 import {
   RecurrenceRule,
   ScheduledEventEntityMetadata,
@@ -9,8 +9,8 @@ import {
   ScheduledEventId,
   ScheduledEventPrivacyLevel,
   ScheduledEventStatus,
-} from "@/model/scheduled-event";
-import { User, UserId } from "@/model/user";
+} from "#model/scheduled-event";
+import { User, UserId } from "#model/user";
 import { DataUri, Pagination } from "./common";
 
 const ScheduledEventName = Schema.String.check(Schema.isBetweenLength(1, 100));

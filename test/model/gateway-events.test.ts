@@ -9,8 +9,8 @@ import {
   Redacted,
   Schema,
 } from "effect";
-import { ChannelId } from "@/model/channel";
-import { GuildId } from "@/model/guild";
+import { ChannelId } from "#model/channel";
+import { GuildId } from "#model/guild";
 import {
   ApplicationCommandPermissionsUpdate,
   AutoModerationActionExecution,
@@ -69,10 +69,10 @@ import {
   VoiceServerToken,
   VoiceServerUpdate,
   WebhooksUpdate,
-} from "@/model/gateway/event-payloads";
-import { Ready } from "@/model/gateway/events";
-import { MessageId } from "@/model/message";
-import { UserId } from "@/model/user";
+} from "#model/gateway/event-payloads";
+import { Ready } from "#model/gateway/events";
+import { MessageId } from "#model/message";
+import { UserId } from "#model/user";
 
 const timestamp = "2026-01-02T03:04:05.000Z";
 const guildId = "197038439483310086";

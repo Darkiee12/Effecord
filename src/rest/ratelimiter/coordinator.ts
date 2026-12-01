@@ -15,7 +15,7 @@ import {
 } from "effect";
 import type { RateLimitHeaders } from "./headers";
 import { discoveredKey, provisionalKey, routeKey } from "./route";
-import type { HttpMethod, Route } from "@/rest/types";
+import type { HttpMethod, Route } from "#rest/types";
 
 export interface Permit {
   readonly id: number;

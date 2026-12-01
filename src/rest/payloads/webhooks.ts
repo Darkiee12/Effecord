@@ -1,10 +1,10 @@
 import { Array as Arr, Option, Schema } from "effect";
 
-import { ChannelId, ForumTagId } from "@/model/channel";
-import { AllowedMentions, Embed, MessageComponent, MessageFlags } from "@/model/message";
+import { ChannelId, ForumTagId } from "#model/channel";
+import { AllowedMentions, Embed, MessageComponent, MessageFlags } from "#model/message";
 import { DataUri, PartialAttachment, UploadAttachment } from "./common";
 
-export { WebhookToken } from "@/model/webhook";
+export { WebhookToken } from "#model/webhook";
 
 /**
  * JSON request body for `PATCH /webhooks/{webhook.id}`.

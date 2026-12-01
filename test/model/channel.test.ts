@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import { DateTime, Option, Predicate, Schema } from "effect";
-import { MessageId } from "@/model/channel/message";
-import { EmojiId } from "@/model/emoji";
-import { Permission } from "@/model/permission";
+import { MessageId } from "#model/channel/message";
+import { EmojiId } from "#model/emoji";
+import { Permission } from "#model/permission";
 import {
   AutoArchiveDuration,
   Channel,
@@ -28,13 +28,8 @@ import {
   type MessageChannel,
   PublicThreadChannel,
   ThreadMetadata,
-} from "@/model/channel";
-import {
-  known,
-  type KnownChannelName,
-  KnownChannelType,
-  UnknownChannelType,
-} from "@/model/channel";
+} from "#model/channel";
+import { known, type KnownChannelName, KnownChannelType, UnknownChannelType } from "#model/channel";
 
 // Checked by TypeScript, never invoked: invalid schema construction must not execute.
 const rejectedCalls = (name: KnownChannelName) => {

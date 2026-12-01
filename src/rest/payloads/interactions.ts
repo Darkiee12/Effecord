@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
-import { ChannelId } from "@/model/channel";
-import { ApplicationCommandOptionChoice, InteractionCallbackType } from "@/model/interaction";
+import { ChannelId } from "#model/channel";
+import { ApplicationCommandOptionChoice, InteractionCallbackType } from "#model/interaction";
 import {
   AllowedMentions,
   Embed,
@@ -10,10 +10,10 @@ import {
   MessageFlags,
   TextDisplayComponent,
   TextInputComponent,
-} from "@/model/message";
+} from "#model/message";
 import { PartialAttachment, UploadAttachment } from "./common";
 
-export { InteractionToken } from "@/model/interaction";
+export { InteractionToken } from "#model/interaction";
 
 /**
  * Query parameters for `POST /interactions/{interaction.id}/{interaction.token}/callback`.

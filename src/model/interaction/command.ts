@@ -1,10 +1,10 @@
 import { Schema } from "effect";
 
-import { ApplicationId, ApplicationIntegrationType } from "@/model/application";
-import { ChannelType } from "@/model/channel/type";
-import { GuildId } from "@/model/guild/id";
-import { PermissionFlags } from "@/model/permission";
-import * as Snowflake from "@/model/snowflake";
+import { ApplicationId, ApplicationIntegrationType } from "#model/application";
+import { ChannelType } from "#model/channel/type";
+import { GuildId } from "#model/guild/id";
+import { PermissionFlags } from "#model/permission";
+import * as Snowflake from "#model/snowflake";
 import { CommandId } from "./id";
 
 export { ApplicationIntegrationType };

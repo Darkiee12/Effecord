@@ -1,7 +1,7 @@
 import { Context, Data, Effect, Exit, Layer, ManagedRuntime, Match, Option, Schema } from "effect";
 
-import { type Interaction, InteractionCallbackType, InteractionType } from "@/model/interaction";
-import { CreateInteractionResponseBody } from "@/rest";
+import { type Interaction, InteractionCallbackType, InteractionType } from "#model/interaction";
+import { CreateInteractionResponseBody } from "#rest";
 import { InteractionContextError, InteractionNotFoundError } from "./router";
 import { InteractionVerificationError, parseVerifiedInteraction } from "./verify";
 

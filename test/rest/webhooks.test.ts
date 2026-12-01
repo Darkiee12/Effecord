@@ -14,12 +14,12 @@ import {
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { ChannelId } from "@/model/channel";
-import { AttachmentId, MessageId } from "@/model/message";
-import { WebhookId } from "@/model/webhook";
-import { DISCORD_API_URL, DiscordRest, WebhookToken } from "@/rest";
-import { Routes } from "@/rest/router";
-import { Route } from "@/rest/types";
+import { ChannelId } from "#model/channel";
+import { AttachmentId, MessageId } from "#model/message";
+import { WebhookId } from "#model/webhook";
+import { DISCORD_API_URL, DiscordRest, WebhookToken } from "#rest";
+import { Routes } from "#rest/router";
+import { Route } from "#rest/types";
 
 const redactedString: (value: Redacted.Redacted<string>) => string = String;
 

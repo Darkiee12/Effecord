@@ -5,9 +5,9 @@ import {
   AutoModerationEventType,
   AutoModerationTriggerMetadata,
   AutoModerationTriggerType,
-} from "@/model/automod";
-import { ChannelId } from "@/model/channel";
-import { RoleId } from "@/model/role";
+} from "#model/automod";
+import { ChannelId } from "#model/channel";
+import { RoleId } from "#model/role";
 
 const AutoModRuleName = Schema.String.check(Schema.isBetweenLength(1, 100));
 

@@ -10,8 +10,8 @@ import {
   Result,
 } from "effect";
 
-import type { GuildId } from "@/model/guild";
-import type { UserId } from "@/model/user";
+import type { GuildId } from "#model/guild";
+import type { UserId } from "#model/user";
 
 /**
  * Error returned when cache policy options contain invalid entry limits or TTL durations.

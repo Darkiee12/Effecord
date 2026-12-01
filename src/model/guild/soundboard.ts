@@ -1,8 +1,8 @@
 import { Schema } from "effect";
-import * as Snowflake from "@/model/snowflake";
+import * as Snowflake from "#model/snowflake";
 import { GuildId } from "./id";
-import { UserId } from "@/model/user/user";
-import { EmojiId } from "@/model/emoji/id";
+import { UserId } from "#model/user/user";
+import { EmojiId } from "#model/emoji/id";
 
 export const SoundboardSoundId = Snowflake.fromString.pipe(Schema.brand("SoundboardSoundId"));
 

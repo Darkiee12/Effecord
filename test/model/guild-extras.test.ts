@@ -1,9 +1,9 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import { Schema } from "effect";
 
-import { ApplicationId } from "@/model/application";
-import { IntegrationId as AuditLogIntegrationId } from "@/model/audit-log";
-import { ChannelId } from "@/model/channel";
+import { ApplicationId } from "#model/application";
+import { IntegrationId as AuditLogIntegrationId } from "#model/audit-log";
+import { ChannelId } from "#model/channel";
 import {
   BulkBanResponse,
   GuildBan,
@@ -16,14 +16,14 @@ import {
   IntegrationExpireBehavior,
   IntegrationId,
   SoundboardSound,
-} from "@/model/guild";
-import { RoleId } from "@/model/role";
-import { UserId } from "@/model/user";
-import { VoiceRegion, VoiceRegionId } from "@/model/voice";
+} from "#model/guild";
+import { RoleId } from "#model/role";
+import { UserId } from "#model/user";
+import { VoiceRegion, VoiceRegionId } from "#model/voice";
 import {
   VoiceRegion as VoiceRegionDirect,
   VoiceRegionId as VoiceRegionIdDirect,
-} from "@/model/voice/region";
+} from "#model/voice/region";
 
 const userWire = {
   id: "100",

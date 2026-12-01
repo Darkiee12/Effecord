@@ -1,10 +1,10 @@
 import { Schema } from "effect";
-import { MessageId } from "@/model/channel/message";
-import { ChannelId } from "@/model/channel/channel";
-import { GuildId } from "@/model/guild/id";
-import { RoleId } from "@/model/role/id";
-import { Sticker, StickerItem } from "@/model/sticker";
-import { User } from "@/model/user";
+import { MessageId } from "#model/channel/message";
+import { ChannelId } from "#model/channel/channel";
+import { GuildId } from "#model/guild/id";
+import { RoleId } from "#model/role/id";
+import { Sticker, StickerItem } from "#model/sticker";
+import { User } from "#model/user";
 import { Attachment } from "./attachment";
 import { Embed } from "./embed";
 import { MessageFlags } from "./flags";

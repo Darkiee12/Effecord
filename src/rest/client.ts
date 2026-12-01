@@ -1,12 +1,12 @@
 import { Context, Effect, Layer, Option, Redacted } from "effect";
 import { HttpClient } from "effect/http";
 
-import { DiscordConfig, type DiscordRestOptions } from "@/config";
-import { DiscordRateLimitCoordinator } from "@/rest/ratelimiter";
+import { DiscordConfig, type DiscordRestOptions } from "#config";
+import { DiscordRateLimitCoordinator } from "#rest/ratelimiter";
 import type {
   RateLimitCoordinator,
   RateLimitCoordinatorOptions,
-} from "@/rest/ratelimiter/coordinator";
+} from "#rest/ratelimiter/coordinator";
 import { bindEndpoints } from "./endpoint";
 import { Endpoints } from "./endpoints";
 import {

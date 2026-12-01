@@ -1,22 +1,22 @@
 import { expect, test } from "bun:test";
 import { Schema } from "effect";
 
-import { GuildId } from "@/model/guild";
+import { GuildId } from "#model/guild";
 import {
   Permission,
   PermissionFlags,
   PermissionOverwrite,
   PermissionOverwriteType,
-} from "@/model/permission";
-import { Role, RoleId } from "@/model/role";
-import { UserId } from "@/model/user";
+} from "#model/permission";
+import { Role, RoleId } from "#model/role";
+import { UserId } from "#model/user";
 import {
   ALL_PERMISSIONS,
   NONE_PERMISSIONS,
   computeBasePermissions,
   computeChannelPermissions,
   computeOverwrites,
-} from "@/util";
+} from "#util";
 
 const guildId = Schema.decodeSync(GuildId)("100000000000000001");
 const everyoneRoleId = Schema.decodeSync(RoleId)(String(guildId));

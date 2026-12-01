@@ -1,6 +1,6 @@
 import { HashMap, Option } from "effect";
 
-import type { GuildId } from "@/model/guild";
+import type { GuildId } from "#model/guild";
 import {
   Permission,
   type PermissionBitSet,
@@ -8,9 +8,9 @@ import {
   type PermissionOverwrite,
   isMember,
   isRole,
-} from "@/model/permission";
-import type { RoleId } from "@/model/role";
-import type { UserId } from "@/model/user";
+} from "#model/permission";
+import type { RoleId } from "#model/role";
+import type { UserId } from "#model/user";
 
 const computeAllPermissionBits = (): bigint => {
   let bits = 0n;

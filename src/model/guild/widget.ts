@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { ChannelId } from "@/model/channel";
+import { ChannelId } from "#model/channel";
 
 export const GuildWidgetSettings = Schema.Struct({
   enabled: Schema.Boolean,

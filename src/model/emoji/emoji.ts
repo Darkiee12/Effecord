@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
-import { RoleId } from "@/model/role/id";
-import { User } from "@/model/user/user";
+import { RoleId } from "#model/role/id";
+import { User } from "#model/user/user";
 
 import { EmojiId } from "./id";
 
@@ -41,7 +41,7 @@ export const Emoji = Schema.Union([
 export type Emoji = typeof Emoji.Type;
 
 // Partial emoji object sent inside reactions and gateway events.
-// Reused by "@/model/reaction" instead of redefining id/name correlation.
+// Reused by "#model/reaction" instead of redefining id/name correlation.
 export const EmojiPartial = Schema.Union([
   Schema.Struct({
     ...customEmojiFields,

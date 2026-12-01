@@ -1,15 +1,15 @@
 import { Array as Arr, Data, Effect, Match, Option, Predicate, Stream, Struct } from "effect";
 
-import { DiscordGateway } from "@/gateway";
-import type { ApplicationId } from "@/model/application";
+import { DiscordGateway } from "#gateway";
+import type { ApplicationId } from "#model/application";
 import {
   type Channel,
   type ChannelId,
   type DMChannel,
   type GuildMessageChannel,
   isGuildMessageChannel,
-} from "@/model/channel";
-import type { GuildId, GuildMember } from "@/model/guild";
+} from "#model/channel";
+import type { GuildId, GuildMember } from "#model/guild";
 import {
   type ApplicationCommand,
   type ApplicationCommandAutocompleteInteraction,
@@ -32,15 +32,22 @@ import {
   type ModalSubmitInteractionData,
   type NumberCommandInteractionOption,
   type StringCommandInteractionOption,
-} from "@/model/interaction";
-import { type AttachmentId, ComponentType, type Message } from "@/model/message";
-import type { RoleId } from "@/model/role";
-import type { User, UserId } from "@/model/user";
+} from "#model/interaction";
+import { type AttachmentId, ComponentType, type Message } from "#model/message";
+import type { RoleId } from "#model/role";
+import type { User, UserId } from "#model/user";
 import {
   type CreateApplicationCommandBody,
   type CreateInteractionResponseBody,
   DiscordRest,
-} from "@/rest";
+} from "#rest";
+import {
+  type CommandSyncError as CommandSyncIfChangedError,
+  type CommandSyncOptions,
+  type CommandSyncResult,
+  syncGlobalIfChanged,
+  syncGuildIfChanged,
+} from "./sync";
 
 /**
  * Scope under which an application command may execute.
@@ -198,6 +205,9 @@ export interface CommandRoute<out E = never, out R = never> {
   readonly handle: (
     interaction: ApplicationCommandInteraction,
   ) => Effect.Effect<CreateInteractionResponseBody, InteractionContextError | E, R>;
+  readonly autocomplete?: (
+    interaction: ApplicationCommandAutocompleteInteraction,
+  ) => Effect.Effect<CreateInteractionResponseBody, InteractionNotFoundError | E, R>;
 }
 
 export interface ComponentRoute<out E = never, out R = never> {
@@ -732,199 +742,390 @@ type CommandSyncError = Effect.Error<
   ReturnType<DiscordRest["Service"]["commands"]["bulkOverwriteGlobal"]>
 >;
 
+interface CommandRouteBase {
+  readonly scope: CommandScope;
+  readonly definition: CreateApplicationCommandBody;
+}
+
+interface ComponentRouteBase {
+  readonly matches: (interaction: MessageComponentInteraction) => boolean;
+}
+
+interface ModalRouteBase {
+  readonly matches: (interaction: ModalSubmitInteraction) => boolean;
+}
+
+interface AutocompleteRouteBase {
+  readonly matches: (interaction: ApplicationCommandAutocompleteInteraction) => boolean;
+}
+
+type ValidCommandRoute<Route> =
+  Route extends CommandRoute<infer E, infer R> ? CommandRoute<E, R> : CommandRoute<never, never>;
+
+type ValidCommandRoutes<Routes extends ReadonlyArray<CommandRouteBase>> = {
+  readonly [K in keyof Routes]: ValidCommandRoute<Routes[K]>;
+};
+
+type CommandRouteError<Route> = Route extends CommandRoute<infer E, infer _R> ? E : never;
+
+type CommandRouteRequirements<Route> = Route extends CommandRoute<infer _E, infer R> ? R : never;
+
+type ValidComponentRoute<Route> =
+  Route extends ComponentRoute<infer E, infer R>
+    ? ComponentRoute<E, R>
+    : ComponentRoute<never, never>;
+
+type ValidComponentRoutes<Routes extends ReadonlyArray<ComponentRouteBase>> = {
+  readonly [K in keyof Routes]: ValidComponentRoute<Routes[K]>;
+};
+
+type ComponentRouteError<Route> = Route extends ComponentRoute<infer E, infer _R> ? E : never;
+
+type ComponentRouteRequirements<Route> =
+  Route extends ComponentRoute<infer _E, infer R> ? R : never;
+
+type ValidModalRoute<Route> =
+  Route extends ModalRoute<infer E, infer R> ? ModalRoute<E, R> : ModalRoute<never, never>;
+
+type ValidModalRoutes<Routes extends ReadonlyArray<ModalRouteBase>> = {
+  readonly [K in keyof Routes]: ValidModalRoute<Routes[K]>;
+};
+
+type ModalRouteError<Route> = Route extends ModalRoute<infer E, infer _R> ? E : never;
+
+type ModalRouteRequirements<Route> = Route extends ModalRoute<infer _E, infer R> ? R : never;
+
+type ValidAutocompleteRoute<Route> =
+  Route extends AutocompleteRoute<infer E, infer R>
+    ? AutocompleteRoute<E, R>
+    : AutocompleteRoute<never, never>;
+
+type ValidAutocompleteRoutes<Routes extends ReadonlyArray<AutocompleteRouteBase>> = {
+  readonly [K in keyof Routes]: ValidAutocompleteRoute<Routes[K]>;
+};
+
+type AutocompleteRouteError<Route> = Route extends AutocompleteRoute<infer E, infer _R> ? E : never;
+
+type AutocompleteRouteRequirements<Route> =
+  Route extends AutocompleteRoute<infer _E, infer R> ? R : never;
+
+/**
+ * Constructed interaction router instance exposing definitions, dispatch, sync helpers, and Gateway listener.
+ */
+export interface InteractionRouterInstance<
+  out CmdE = never,
+  out CmdR = never,
+  out CompE = never,
+  out CompR = never,
+  out ModalE = never,
+  out ModalR = never,
+  out AutoE = never,
+  out AutoR = never,
+  out ErrE = never,
+  out ErrR = never,
+> {
+  readonly globalDefinitions: ReadonlyArray<CreateApplicationCommandBody>;
+  readonly guildDefinitions: ReadonlyArray<CreateApplicationCommandBody>;
+  readonly dispatch: (
+    interaction: Interaction,
+  ) => Effect.Effect<
+    CreateInteractionResponseBody,
+    InteractionDispatchError | CmdE | CompE | ModalE | AutoE,
+    CmdR | CompR | ModalR | AutoR
+  >;
+  readonly syncGlobal: (
+    applicationId: ApplicationId,
+  ) => Effect.Effect<ReadonlyArray<ApplicationCommand>, CommandSyncError, DiscordRest>;
+  readonly syncGuild: (
+    applicationId: ApplicationId,
+    guildId: GuildId,
+  ) => Effect.Effect<ReadonlyArray<ApplicationCommand>, CommandSyncError, DiscordRest>;
+  readonly syncGlobalIfChanged: (
+    applicationId: ApplicationId,
+    options?: CommandSyncOptions,
+  ) => Effect.Effect<CommandSyncResult, CommandSyncIfChangedError, DiscordRest>;
+  readonly syncGuildIfChanged: (
+    applicationId: ApplicationId,
+    guildId: GuildId,
+    options?: CommandSyncOptions,
+  ) => Effect.Effect<CommandSyncResult, CommandSyncIfChangedError, DiscordRest>;
+  readonly handleGateway: Effect.Effect<
+    void,
+    ErrE,
+    DiscordGateway | DiscordRest | CmdR | CompR | ModalR | AutoR | ErrR
+  >;
+}
+
+const findCommandAutocomplete = <E, R>(
+  commands: ReadonlyArray<CommandRoute<E, R>>,
+  interaction: ApplicationCommandAutocompleteInteraction,
+) =>
+  Arr.findFirst(commands, (command) =>
+    command.definition.name === interaction.data.name &&
+    expectedCommandType(command.definition) === ApplicationCommandType.enums.ChatInput
+      ? Option.fromUndefinedOr(command.autocomplete)
+      : Option.none(),
+  );
+
+const dispatchAutocomplete = <CmdE, CmdR, AutoE, AutoR>(
+  interaction: ApplicationCommandAutocompleteInteraction,
+  autocompletes: ReadonlyArray<AutocompleteRoute<AutoE, AutoR>>,
+  commands: ReadonlyArray<CommandRoute<CmdE, CmdR>>,
+): Effect.Effect<
+  CreateInteractionResponseBody,
+  InteractionNotFoundError | CmdE | AutoE,
+  CmdR | AutoR
+> =>
+  Option.match(
+    Arr.findFirst(autocompletes, (autocomplete) => autocomplete.matches(interaction)),
+    {
+      onSome: (autocomplete) => autocomplete.handle(interaction),
+      onNone: () =>
+        Option.match(findCommandAutocomplete(commands, interaction), {
+          onSome: (handleAutocomplete) => handleAutocomplete(interaction),
+          onNone: () =>
+            Effect.fail(
+              new InteractionNotFoundError({
+                interactionType: interaction.type,
+                target: interaction.data.name,
+              }),
+            ),
+        }),
+    },
+  );
+
+function makeRouter<
+  const Commands extends ReadonlyArray<CommandRouteBase> = readonly [],
+  const Components extends ReadonlyArray<ComponentRouteBase> = readonly [],
+  const Modals extends ReadonlyArray<ModalRouteBase> = readonly [],
+  const Autocompletes extends ReadonlyArray<AutocompleteRouteBase> = readonly [],
+  ErrE = never,
+  ErrR = never,
+>(config: {
+  readonly commands?: Commands & ValidCommandRoutes<Commands>;
+  readonly components?: Components & ValidComponentRoutes<Components>;
+  readonly modals?: Modals & ValidModalRoutes<Modals>;
+  readonly autocompletes?: Autocompletes & ValidAutocompleteRoutes<Autocompletes>;
+  readonly onError?: (
+    error:
+      | InteractionDispatchError
+      | CommandRouteError<Commands[number]>
+      | ComponentRouteError<Components[number]>
+      | ModalRouteError<Modals[number]>
+      | AutocompleteRouteError<Autocompletes[number]>
+      | CreateResponseError,
+    interaction: Interaction,
+  ) => Effect.Effect<void, ErrE, ErrR>;
+}): InteractionRouterInstance<
+  CommandRouteError<Commands[number]>,
+  CommandRouteRequirements<Commands[number]>,
+  ComponentRouteError<Components[number]>,
+  ComponentRouteRequirements<Components[number]>,
+  ModalRouteError<Modals[number]>,
+  ModalRouteRequirements<Modals[number]>,
+  AutocompleteRouteError<Autocompletes[number]>,
+  AutocompleteRouteRequirements<Autocompletes[number]>,
+  ErrE,
+  ErrR
+>;
+function makeRouter<
+  CmdE = never,
+  CmdR = never,
+  CompE = never,
+  CompR = never,
+  ModalE = never,
+  ModalR = never,
+  AutoE = never,
+  AutoR = never,
+  ErrE = never,
+  ErrR = never,
+>(config: {
+  readonly commands?: ReadonlyArray<CommandRoute<CmdE, CmdR>>;
+  readonly components?: ReadonlyArray<ComponentRoute<CompE, CompR>>;
+  readonly modals?: ReadonlyArray<ModalRoute<ModalE, ModalR>>;
+  readonly autocompletes?: ReadonlyArray<AutocompleteRoute<AutoE, AutoR>>;
+  readonly onError?: (
+    error: InteractionDispatchError | CmdE | CompE | ModalE | AutoE | CreateResponseError,
+    interaction: Interaction,
+  ) => Effect.Effect<void, ErrE, ErrR>;
+}): InteractionRouterInstance<CmdE, CmdR, CompE, CompR, ModalE, ModalR, AutoE, AutoR, ErrE, ErrR> {
+  const commands = Option.getOrElse(Option.fromUndefinedOr(config.commands), () => []);
+  const components = Option.getOrElse(Option.fromUndefinedOr(config.components), () => []);
+  const modals = Option.getOrElse(Option.fromUndefinedOr(config.modals), () => []);
+  const autocompletes = Option.getOrElse(Option.fromUndefinedOr(config.autocompletes), () => []);
+
+  const globalDefinitions: ReadonlyArray<CreateApplicationCommandBody> = Arr.map(
+    commands,
+    toGlobalCommandDefinition,
+  );
+
+  const guildDefinitions: ReadonlyArray<CreateApplicationCommandBody> =
+    toGuildCommandDefinitions(commands);
+
+  const dispatch = (
+    interaction: Interaction,
+  ): Effect.Effect<
+    CreateInteractionResponseBody,
+    InteractionDispatchError | CmdE | CompE | ModalE | AutoE,
+    CmdR | CompR | ModalR | AutoR
+  > =>
+    Match.value(interaction).pipe(
+      Match.when({ type: InteractionType.enums.Ping }, () =>
+        Effect.succeed<CreateInteractionResponseBody>({
+          type: InteractionCallbackType.enums.Pong,
+        }),
+      ),
+      Match.when({ type: InteractionType.enums.ApplicationCommand }, (commandInteraction) =>
+        Option.match(
+          Arr.findFirst(
+            commands,
+            (command) =>
+              command.definition.name === commandInteraction.data.name &&
+              expectedCommandType(command.definition) === commandInteraction.data.type,
+          ),
+          {
+            onNone: () =>
+              Effect.fail(
+                new InteractionNotFoundError({
+                  interactionType: commandInteraction.type,
+                  target: commandInteraction.data.name,
+                }),
+              ),
+            onSome: (command) => command.handle(commandInteraction),
+          },
+        ),
+      ),
+      Match.when({ type: InteractionType.enums.MessageComponent }, (componentInteraction) =>
+        Option.match(
+          Arr.findFirst(components, (component) => component.matches(componentInteraction)),
+          {
+            onNone: () =>
+              Effect.fail(
+                new InteractionNotFoundError({
+                  interactionType: componentInteraction.type,
+                  target: componentInteraction.data.customId,
+                }),
+              ),
+            onSome: (component) => component.handle(componentInteraction),
+          },
+        ),
+      ),
+      Match.when(
+        { type: InteractionType.enums.ApplicationCommandAutocomplete },
+        (autocompleteInteraction) =>
+          dispatchAutocomplete(autocompleteInteraction, autocompletes, commands),
+      ),
+      Match.when({ type: InteractionType.enums.ModalSubmit }, (modalInteraction) =>
+        Option.match(
+          Arr.findFirst(modals, (modal) => modal.matches(modalInteraction)),
+          {
+            onNone: () =>
+              Effect.fail(
+                new InteractionNotFoundError({
+                  interactionType: modalInteraction.type,
+                  target: modalInteraction.data.customId,
+                }),
+              ),
+            onSome: (modal) => modal.handle(modalInteraction),
+          },
+        ),
+      ),
+      Match.exhaustive,
+    );
+
+  const handleFailure = (
+    error: InteractionDispatchError | CmdE | CompE | ModalE | AutoE | CreateResponseError,
+    interaction: Interaction,
+  ): Effect.Effect<void, ErrE, ErrR> =>
+    Option.match(Option.fromUndefinedOr(config.onError), {
+      onNone: () =>
+        Effect.logWarning("Interaction dispatch or response failed", error).pipe(
+          Effect.annotateLogs({
+            interactionId: interaction.id,
+            interactionType: interaction.type,
+          }),
+        ),
+      onSome: (onError) => onError(error, interaction),
+    });
+
+  const syncGlobal = (
+    applicationId: ApplicationId,
+  ): Effect.Effect<ReadonlyArray<ApplicationCommand>, CommandSyncError, DiscordRest> =>
+    Effect.flatMap(DiscordRest, (rest) =>
+      rest.commands.bulkOverwriteGlobal({
+        applicationId,
+        body: globalDefinitions,
+      }),
+    );
+
+  const syncGuild = (
+    applicationId: ApplicationId,
+    guildId: GuildId,
+  ): Effect.Effect<ReadonlyArray<ApplicationCommand>, CommandSyncError, DiscordRest> =>
+    Effect.flatMap(DiscordRest, (rest) =>
+      rest.commands.bulkOverwriteGuild({
+        applicationId,
+        guildId,
+        body: guildDefinitions,
+      }),
+    );
+
+  const syncGlobalIfChangedWithDefs = (
+    applicationId: ApplicationId,
+    options?: CommandSyncOptions,
+  ): Effect.Effect<CommandSyncResult, CommandSyncIfChangedError, DiscordRest> =>
+    syncGlobalIfChanged(globalDefinitions, applicationId, options);
+
+  const syncGuildIfChangedWithDefs = (
+    applicationId: ApplicationId,
+    guildId: GuildId,
+    options?: CommandSyncOptions,
+  ): Effect.Effect<CommandSyncResult, CommandSyncIfChangedError, DiscordRest> =>
+    syncGuildIfChanged(guildDefinitions, applicationId, guildId, options);
+
+  const handleGateway: Effect.Effect<
+    void,
+    ErrE,
+    DiscordGateway | DiscordRest | CmdR | CompR | ModalR | AutoR | ErrR
+  > = Effect.gen(function* () {
+    const gateway = yield* DiscordGateway;
+    const rest = yield* DiscordRest;
+
+    return yield* gateway.fromEvent("InteractionCreate").pipe(
+      Stream.mapEffect(
+        (event) =>
+          dispatch(event.data).pipe(
+            Effect.flatMap((body) =>
+              rest.interactions.createResponse({
+                interactionId: event.data.id,
+                token: event.data.token,
+                body,
+              }),
+            ),
+            Effect.asVoid,
+            Effect.catch((error) => handleFailure(error, event.data)),
+          ),
+        { concurrency: "unbounded", unordered: true },
+      ),
+      Stream.runDrain,
+    );
+  });
+
+  return {
+    globalDefinitions,
+    guildDefinitions,
+    dispatch,
+    syncGlobal,
+    syncGuild,
+    syncGlobalIfChanged: syncGlobalIfChangedWithDefs,
+    syncGuildIfChanged: syncGuildIfChangedWithDefs,
+    handleGateway,
+  };
+}
+
 /**
  * Pure Effect Discord interaction router supporting typed dispatch, command syncing, and Gateway handling.
  */
 export const InteractionRouter = {
-  make: <
-    CmdE = never,
-    CmdR = never,
-    CompE = never,
-    CompR = never,
-    ModalE = never,
-    ModalR = never,
-    AutoE = never,
-    AutoR = never,
-    ErrE = never,
-    ErrR = never,
-  >(config: {
-    readonly commands?: ReadonlyArray<CommandRoute<CmdE, CmdR>>;
-    readonly components?: ReadonlyArray<ComponentRoute<CompE, CompR>>;
-    readonly modals?: ReadonlyArray<ModalRoute<ModalE, ModalR>>;
-    readonly autocompletes?: ReadonlyArray<AutocompleteRoute<AutoE, AutoR>>;
-    readonly onError?: (
-      error: InteractionDispatchError | CmdE | CompE | ModalE | AutoE | CreateResponseError,
-      interaction: Interaction,
-    ) => Effect.Effect<void, ErrE, ErrR>;
-  }) => {
-    const commands = Option.getOrElse(Option.fromUndefinedOr(config.commands), () => []);
-    const components = Option.getOrElse(Option.fromUndefinedOr(config.components), () => []);
-    const modals = Option.getOrElse(Option.fromUndefinedOr(config.modals), () => []);
-    const autocompletes = Option.getOrElse(Option.fromUndefinedOr(config.autocompletes), () => []);
-
-    const globalDefinitions: ReadonlyArray<CreateApplicationCommandBody> = Arr.map(
-      commands,
-      toGlobalCommandDefinition,
-    );
-
-    const guildDefinitions: ReadonlyArray<CreateApplicationCommandBody> =
-      toGuildCommandDefinitions(commands);
-
-    const dispatch = (
-      interaction: Interaction,
-    ): Effect.Effect<
-      CreateInteractionResponseBody,
-      InteractionDispatchError | CmdE | CompE | ModalE | AutoE,
-      CmdR | CompR | ModalR | AutoR
-    > =>
-      Match.value(interaction).pipe(
-        Match.when({ type: InteractionType.enums.Ping }, () =>
-          Effect.succeed<CreateInteractionResponseBody>({
-            type: InteractionCallbackType.enums.Pong,
-          }),
-        ),
-        Match.when({ type: InteractionType.enums.ApplicationCommand }, (commandInteraction) =>
-          Option.match(
-            Arr.findFirst(
-              commands,
-              (command) =>
-                command.definition.name === commandInteraction.data.name &&
-                expectedCommandType(command.definition) === commandInteraction.data.type,
-            ),
-            {
-              onNone: () =>
-                Effect.fail(
-                  new InteractionNotFoundError({
-                    interactionType: commandInteraction.type,
-                    target: commandInteraction.data.name,
-                  }),
-                ),
-              onSome: (command) => command.handle(commandInteraction),
-            },
-          ),
-        ),
-        Match.when({ type: InteractionType.enums.MessageComponent }, (componentInteraction) =>
-          Option.match(
-            Arr.findFirst(components, (component) => component.matches(componentInteraction)),
-            {
-              onNone: () =>
-                Effect.fail(
-                  new InteractionNotFoundError({
-                    interactionType: componentInteraction.type,
-                    target: componentInteraction.data.customId,
-                  }),
-                ),
-              onSome: (component) => component.handle(componentInteraction),
-            },
-          ),
-        ),
-        Match.when(
-          { type: InteractionType.enums.ApplicationCommandAutocomplete },
-          (autocompleteInteraction) =>
-            Option.match(
-              Arr.findFirst(autocompletes, (autocomplete) =>
-                autocomplete.matches(autocompleteInteraction),
-              ),
-              {
-                onNone: () =>
-                  Effect.fail(
-                    new InteractionNotFoundError({
-                      interactionType: autocompleteInteraction.type,
-                      target: autocompleteInteraction.data.name,
-                    }),
-                  ),
-                onSome: (autocomplete) => autocomplete.handle(autocompleteInteraction),
-              },
-            ),
-        ),
-        Match.when({ type: InteractionType.enums.ModalSubmit }, (modalInteraction) =>
-          Option.match(
-            Arr.findFirst(modals, (modal) => modal.matches(modalInteraction)),
-            {
-              onNone: () =>
-                Effect.fail(
-                  new InteractionNotFoundError({
-                    interactionType: modalInteraction.type,
-                    target: modalInteraction.data.customId,
-                  }),
-                ),
-              onSome: (modal) => modal.handle(modalInteraction),
-            },
-          ),
-        ),
-        Match.exhaustive,
-      );
-
-    const handleFailure = (
-      error: InteractionDispatchError | CmdE | CompE | ModalE | AutoE | CreateResponseError,
-      interaction: Interaction,
-    ): Effect.Effect<void, ErrE, ErrR> =>
-      Option.match(Option.fromUndefinedOr(config.onError), {
-        onNone: () =>
-          Effect.logWarning("Interaction dispatch or response failed", error).pipe(
-            Effect.annotateLogs({
-              interactionId: interaction.id,
-              interactionType: interaction.type,
-            }),
-          ),
-        onSome: (onError) => onError(error, interaction),
-      });
-
-    const syncGlobal = (
-      applicationId: ApplicationId,
-    ): Effect.Effect<ReadonlyArray<ApplicationCommand>, CommandSyncError, DiscordRest> =>
-      Effect.flatMap(DiscordRest, (rest) =>
-        rest.commands.bulkOverwriteGlobal({
-          applicationId,
-          body: globalDefinitions,
-        }),
-      );
-
-    const syncGuild = (
-      applicationId: ApplicationId,
-      guildId: GuildId,
-    ): Effect.Effect<ReadonlyArray<ApplicationCommand>, CommandSyncError, DiscordRest> =>
-      Effect.flatMap(DiscordRest, (rest) =>
-        rest.commands.bulkOverwriteGuild({
-          applicationId,
-          guildId,
-          body: guildDefinitions,
-        }),
-      );
-
-    const handleGateway: Effect.Effect<
-      void,
-      ErrE,
-      DiscordGateway | DiscordRest | CmdR | CompR | ModalR | AutoR | ErrR
-    > = Effect.gen(function* () {
-      const gateway = yield* DiscordGateway;
-      const rest = yield* DiscordRest;
-
-      return yield* gateway.fromEvent("InteractionCreate").pipe(
-        Stream.mapEffect(
-          (event) =>
-            dispatch(event.data).pipe(
-              Effect.flatMap((body) =>
-                rest.interactions.createResponse({
-                  interactionId: event.data.id,
-                  token: event.data.token,
-                  body,
-                }),
-              ),
-              Effect.asVoid,
-              Effect.catch((error) => handleFailure(error, event.data)),
-            ),
-          { concurrency: "unbounded", unordered: true },
-        ),
-        Stream.runDrain,
-      );
-    });
-
-    return {
-      dispatch,
-      syncGlobal,
-      syncGuild,
-      handleGateway,
-    };
-  },
+  make: makeRouter,
 };

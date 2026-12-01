@@ -1,7 +1,7 @@
 import { Schema } from "effect";
-import { GuildId } from "@/model/guild/id";
-import { ChannelId } from "@/model/channel/channel";
-import { ScheduledEventId } from "@/model/scheduled-event/id";
+import { GuildId } from "#model/guild/id";
+import { ChannelId } from "#model/channel/channel";
+import { ScheduledEventId } from "#model/scheduled-event/id";
 import { StageInstanceId } from "./id";
 
 // https://docs.discord.com/developers/resources/stage-instance#stage-instance-object-privacy-level

@@ -1,8 +1,8 @@
 import { Array as Arr, Effect, HashMap, HashSet, Option, Order, Predicate } from "effect";
 
-import { type ApplicationId, ApplicationIntegrationType } from "@/model/application";
-import type { ChannelType } from "@/model/channel";
-import type { GuildId } from "@/model/guild";
+import { type ApplicationId, ApplicationIntegrationType } from "#model/application";
+import type { ChannelType } from "#model/channel";
+import type { GuildId } from "#model/guild";
 import {
   type ApplicationCommand,
   type ApplicationCommandOption,
@@ -12,9 +12,9 @@ import {
   type EntryPointCommandHandlerType,
   type InteractionContextType,
   type LocalizationMap,
-} from "@/model/interaction";
-import type { PermissionFlags } from "@/model/permission";
-import { type CreateApplicationCommandBody, DiscordRest } from "@/rest";
+} from "#model/interaction";
+import type { PermissionFlags } from "#model/permission";
+import { type CreateApplicationCommandBody, DiscordRest } from "#rest";
 
 /**
  * Raw application command definition or a route wrapper exposing `.definition`.

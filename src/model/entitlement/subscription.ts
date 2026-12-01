@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
-import * as Snowflake from "@/model/snowflake";
-import { SkuId, UserId } from "@/model/user/user";
+import * as Snowflake from "#model/snowflake";
+import { SkuId, UserId } from "#model/user/user";
 import { EntitlementId } from "./id";
 
 export const SubscriptionId = Snowflake.fromString.pipe(Schema.brand("SubscriptionId"));

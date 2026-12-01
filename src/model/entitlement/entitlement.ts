@@ -1,7 +1,7 @@
 import { Schema } from "effect";
-import { GuildId } from "@/model/guild/id";
-import { UserId, SkuId } from "@/model/user/user";
-import { ApplicationId } from "@/model/application/application";
+import { GuildId } from "#model/guild/id";
+import { UserId, SkuId } from "#model/user/user";
+import { ApplicationId } from "#model/application/application";
 import { EntitlementId } from "./id";
 
 // https://docs.discord.com/developers/resources/entitlement#entitlement-object-entitlement-types

@@ -1,9 +1,9 @@
 import { HashMap, Schema } from "effect";
-import * as Snowflake from "@/model/snowflake";
-import { EmojiId } from "@/model/emoji";
-import { SkuId } from "@/model/user";
+import * as Snowflake from "#model/snowflake";
+import { EmojiId } from "#model/emoji";
+import { SkuId } from "#model/user";
 import { AttachmentId } from "./attachment";
-import * as BitSet from "@/util/bitset";
+import * as BitSet from "#util/bitset";
 
 // https://docs.discord.com/developers/components/reference#component-object-component-types
 // Values 15, 16, 20 are unassigned in current docs. Strict: unknown integers

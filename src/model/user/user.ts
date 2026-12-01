@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import { redactedFromValue } from "@/model/redacted";
-import * as Snowflake from "@/model/snowflake";
+import { redactedFromValue } from "#model/redacted";
+import * as Snowflake from "#model/snowflake";
 import { UserFlags } from "./flags";
 import { PremiumType } from "./premium-type";
 

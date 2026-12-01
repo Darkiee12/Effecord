@@ -21,7 +21,7 @@ import {
   type EmbedType,
   type EmbedVideo,
   Embed as EmbedSchema,
-} from "@/model/message/embed";
+} from "#model/message/embed";
 import type {
   AppendSlots,
   BoundsErrorBrand,

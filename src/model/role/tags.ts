@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import * as Snowflake from "@/model/snowflake";
-import { UserId } from "@/model/user";
+import * as Snowflake from "#model/snowflake";
+import { UserId } from "#model/user";
 
 export const RoleTags = Schema.Struct({
   botId: Schema.optionalKey(UserId),

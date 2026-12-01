@@ -3,12 +3,12 @@ import { DateTime, Effect, Fiber, Layer, Option, Predicate, Redacted, Schema } f
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { AuditLogEntryId, AuditLogEvent } from "@/model/audit-log";
-import { ChannelId, KnownChannelType } from "@/model/channel";
-import { GuildId, IntegrationId, OnboardingMode } from "@/model/guild";
-import { RoleId } from "@/model/role";
-import { UserId } from "@/model/user";
-import { DISCORD_API_URL, DiscordRest } from "@/rest";
+import { AuditLogEntryId, AuditLogEvent } from "#model/audit-log";
+import { ChannelId, KnownChannelType } from "#model/channel";
+import { GuildId, IntegrationId, OnboardingMode } from "#model/guild";
+import { RoleId } from "#model/role";
+import { UserId } from "#model/user";
+import { DISCORD_API_URL, DiscordRest } from "#rest";
 
 const guildWire = {
   id: "100000000000000001",

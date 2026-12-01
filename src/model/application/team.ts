@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import * as Snowflake from "@/model/snowflake";
-import { UserId } from "@/model/user";
+import * as Snowflake from "#model/snowflake";
+import { UserId } from "#model/user";
 
 // https://docs.discord.com/developers/topics/teams#data-models-team-object
 export const TeamId = Snowflake.fromString.pipe(Schema.brand("TeamId"));

@@ -40,14 +40,14 @@ export { Multipart, UploadAttachment, UploadFile } from "./multipart";
 
 export { DiscordApiError, DiscordErrorBody } from "./error";
 
-export { DiscordRateLimitCoordinator } from "@/rest/ratelimiter";
+export { DiscordRateLimitCoordinator } from "#rest/ratelimiter";
 
 export {
   InvalidGlobalRateLimitError,
   InvalidRequestLimitError,
   type RateLimitCoordinator,
   type RateLimitCoordinatorOptions,
-} from "@/rest/ratelimiter/coordinator";
+} from "#rest/ratelimiter/coordinator";
 
 export {
   AddGuildMemberBody,

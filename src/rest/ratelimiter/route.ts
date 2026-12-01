@@ -1,5 +1,5 @@
 import { Match, Option } from "effect";
-import type { HttpMethod, Route } from "@/rest/types";
+import type { HttpMethod, Route } from "#rest/types";
 
 const majorKey = (route: Route): readonly string[] =>
   Option.getOrElse(route.rateLimit.major, () => []);

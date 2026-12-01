@@ -1,8 +1,8 @@
 import { Duration, Effect, Option, Predicate, Stream } from "effect";
 
-import { DiscordGateway } from "@/gateway";
-import type { Interaction } from "@/model/interaction";
-import type { GatewayMessage as GatewayMessageSchema } from "@/model/message";
+import { DiscordGateway } from "#gateway";
+import type { Interaction } from "#model/interaction";
+import type { GatewayMessage as GatewayMessageSchema } from "#model/message";
 
 /**
  * Decoded `MESSAGE_CREATE` gateway payload emitted by message collectors.

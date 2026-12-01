@@ -1,8 +1,8 @@
 import { Schema } from "effect";
 
-import { GuildId } from "@/model/guild/id";
-import * as Snowflake from "@/model/snowflake";
-import { User } from "@/model/user/user";
+import { GuildId } from "#model/guild/id";
+import * as Snowflake from "#model/snowflake";
+import { User } from "#model/user/user";
 
 import { StickerId, StickerPackId, StickerPackSkuId } from "./id";
 

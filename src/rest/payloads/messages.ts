@@ -8,9 +8,9 @@ import {
   MessageFlags,
   MessageId,
   MessageReference,
-} from "@/model/message";
-import { StickerId } from "@/model/sticker";
-import { User, UserId } from "@/model/user";
+} from "#model/message";
+import { StickerId } from "#model/sticker";
+import { User, UserId } from "#model/user";
 import { Pagination, PartialAttachment, UploadAttachment } from "./common";
 
 const MessageQueryLimit = Pagination.limit(100);

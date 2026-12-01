@@ -1,11 +1,11 @@
 import { HashMap, Schema } from "effect";
-import * as BitSet from "@/util/bitset";
-import { GuildId } from "@/model/guild/id";
-import { ChannelId } from "@/model/channel/channel";
-import { RoleId } from "@/model/role/id";
-import { UserId } from "@/model/user/user";
-import { ApplicationId } from "@/model/application/application";
-import { GuildScheduledEvent } from "@/model/scheduled-event/scheduled-event";
+import * as BitSet from "#util/bitset";
+import { GuildId } from "#model/guild/id";
+import { ChannelId } from "#model/channel/channel";
+import { RoleId } from "#model/role/id";
+import { UserId } from "#model/user/user";
+import { ApplicationId } from "#model/application/application";
+import { GuildScheduledEvent } from "#model/scheduled-event/scheduled-event";
 
 // https://docs.discord.com/developers/resources/invite#invite-object-invite-types
 export const InviteType = Schema.Enum({

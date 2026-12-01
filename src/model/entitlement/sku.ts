@@ -1,8 +1,8 @@
 import { HashMap, Schema } from "effect";
 
-import { ApplicationId } from "@/model/application/application";
-import { SkuId } from "@/model/user/user";
-import * as BitSet from "@/util/bitset";
+import { ApplicationId } from "#model/application/application";
+import { SkuId } from "#model/user/user";
+import * as BitSet from "#util/bitset";
 
 // https://docs.discord.com/developers/resources/sku#sku-object-sku-types
 // Only documented values are modeled. SUBSCRIPTION_GROUP (6) is

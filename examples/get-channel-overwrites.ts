@@ -1,6 +1,5 @@
 import { Console, Effect, Option, Schema } from "effect";
-import { Permission } from "@/model/permission/flags";
-import { PermissionOverwrite } from "@/model/permission/overwrite";
+import { Permission, PermissionOverwrite } from "effecord/model/permission";
 
 const token = Option.fromUndefinedOr(Bun.env.DISCORD_TOKEN).pipe(
   Option.filter((value) => value.length > 0),

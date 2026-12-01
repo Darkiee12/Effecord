@@ -1,14 +1,14 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import { Predicate, Schema } from "effect";
-import { Channel, ChannelId, ThreadMetadata } from "@/model/channel";
-import { ChannelId as ChannelIdLeaf } from "@/model/channel/id";
-import { Guild } from "@/model/guild";
-import { Message, MessageApplication, SharedClientTheme } from "@/model/message";
-import { Reaction } from "@/model/reaction";
-import { Sticker, StickerItem } from "@/model/sticker";
-import { WebhookId } from "@/model/webhook";
-import { WebhookId as MessageWebhookId } from "@/model/message";
-import { Activity } from "@/model/presence";
+import { Channel, ChannelId, ThreadMetadata } from "#model/channel";
+import { ChannelId as ChannelIdLeaf } from "#model/channel/id";
+import { Guild } from "#model/guild";
+import { Message, MessageApplication, SharedClientTheme } from "#model/message";
+import { Reaction } from "#model/reaction";
+import { Sticker, StickerItem } from "#model/sticker";
+import { WebhookId } from "#model/webhook";
+import { WebhookId as MessageWebhookId } from "#model/message";
+import { Activity } from "#model/presence";
 
 const userWire = {
   id: "53908099506183680",

@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { Message, MessageId } from "@/model/message";
+import { Message, MessageId } from "#model/message";
 import { InteractionId } from "./id";
 import { InteractionType } from "./interaction";
 

@@ -1,16 +1,16 @@
 import { Context, Effect, Layer, Match, Option, Schema } from "effect";
-import { DiscordGateway } from "@/gateway/client";
+import { DiscordGateway } from "#gateway/client";
 import {
   isGuildChannel,
   isThreadChannel,
   type ChannelId,
   type GatewayChannel,
-} from "@/model/channel";
-import { GuildId, type GatewayGuild } from "@/model/guild";
-import type { GatewayEvent } from "@/model/gateway";
-import type { Role, RoleId } from "@/model/role";
-import type { User } from "@/model/user";
-import { shardForGuild } from "@/gateway/sharder";
+} from "#model/channel";
+import { GuildId, type GatewayGuild } from "#model/guild";
+import type { GatewayEvent } from "#model/gateway";
+import type { Role, RoleId } from "#model/role";
+import type { User } from "#model/user";
+import { shardForGuild } from "#gateway/sharder";
 import {
   DiscordCacheDrivers,
   type CacheDriverError,

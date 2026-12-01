@@ -1,10 +1,10 @@
 import { Record, Schema } from "effect";
 import { known, type KnownChannelName, KnownChannelType, UnknownChannelType } from "./type";
 import { ObfuscatedChannelFlags, VisibleChannelFlags } from "./flags";
-import { User, UserId } from "@/model/user";
-import { GuildId } from "@/model/guild/id";
+import { User, UserId } from "#model/user";
+import { GuildId } from "#model/guild/id";
 
-import { PermissionFlags, PermissionOverwrite } from "@/model/permission";
+import { PermissionFlags, PermissionOverwrite } from "#model/permission";
 import { ChannelId } from "./id";
 import { MessageId } from "./message";
 import { ThreadMetadata } from "./thread";

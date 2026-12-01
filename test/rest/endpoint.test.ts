@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { Effect, Option, Predicate, Redacted, Schema } from "effect";
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { ChannelId } from "@/model/channel";
-import { AttachmentId, MessageId } from "@/model/message";
+import { ChannelId } from "#model/channel";
+import { AttachmentId, MessageId } from "#model/message";
 import {
   CreateMessageBody,
   DataUri,
@@ -19,9 +19,9 @@ import {
   bindNamespace,
   DISCORD_API_URL,
   DiscordRateLimitCoordinator,
-} from "@/rest";
-import { CreateMessageMultipartBody, ReactionEmoji } from "@/rest/payloads";
-import { RateLimit, Route } from "@/rest/types";
+} from "#rest";
+import { CreateMessageMultipartBody, ReactionEmoji } from "#rest/payloads";
+import { RateLimit, Route } from "#rest/types";
 
 const TestRoutes = {
   WebhookMessage: Route.named("WebhookMessage", {

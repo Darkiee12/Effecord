@@ -1,10 +1,10 @@
 import { DateTime, Option, Predicate } from "effect";
 
-import type { ChannelId } from "@/model/channel";
-import type { EmojiId } from "@/model/emoji";
-import type { CommandId } from "@/model/interaction";
-import type { RoleId } from "@/model/role";
-import type { UserId } from "@/model/user";
+import type { ChannelId } from "#model/channel";
+import type { EmojiId } from "#model/emoji";
+import type { CommandId } from "#model/interaction";
+import type { RoleId } from "#model/role";
+import type { UserId } from "#model/user";
 
 /**
  * Supported Discord timestamp display styles.

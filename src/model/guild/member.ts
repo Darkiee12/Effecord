@@ -1,8 +1,8 @@
 import { HashMap, Schema, Struct } from "effect";
-import * as BitSet from "@/util/bitset";
-import { PermissionFlags } from "@/model/permission/flags";
-import { RoleId } from "@/model/role/id";
-import { AvatarDecorationData, Collectibles, User } from "@/model/user/user";
+import * as BitSet from "#util/bitset";
+import { PermissionFlags } from "#model/permission/flags";
+import { RoleId } from "#model/role/id";
+import { AvatarDecorationData, Collectibles, User } from "#model/user/user";
 import { GuildId } from "./id";
 
 // https://docs.discord.com/developers/resources/guild#guild-member-object-guild-member-flags

@@ -1,8 +1,8 @@
 import { Schema } from "effect";
-import { GuildId } from "@/model/guild/id";
-import { PremiumType } from "@/model/user/premium-type";
-import { UserFlags } from "@/model/user/flags";
-import { AvatarDecorationData, UserId } from "@/model/user/user";
+import { GuildId } from "#model/guild/id";
+import { PremiumType } from "#model/user/premium-type";
+import { UserFlags } from "#model/user/flags";
+import { AvatarDecorationData, UserId } from "#model/user/user";
 import { Activity } from "./activity";
 
 // Receive-side docs list idle/dnd/online/offline; invisible is a documented send-side

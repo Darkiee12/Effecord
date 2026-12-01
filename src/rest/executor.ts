@@ -2,8 +2,8 @@ import { Data, Duration, Effect, Option, Predicate, Redacted, Schedule, Schema }
 import { type HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { apiError, decodeErrorBody, failFromResponse } from "./error";
-import { parseRateLimitHeaders, type RateLimitHeaders } from "@/rest/ratelimiter/headers";
-import type { RateLimitCoordinator } from "@/rest/ratelimiter/coordinator";
+import { parseRateLimitHeaders, type RateLimitHeaders } from "#rest/ratelimiter/headers";
+import type { RateLimitCoordinator } from "#rest/ratelimiter/coordinator";
 import type { Request } from "./request";
 
 export const DISCORD_API_URL = "https://discord.com/api/v10";

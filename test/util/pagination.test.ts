@@ -3,12 +3,12 @@ import { DateTime, Effect, Layer, Option, Redacted, Schema, Stream } from "effec
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { AuditLogEntryId, AuditLogEvent } from "@/model/audit-log";
-import { ChannelId } from "@/model/channel";
-import { GuildId } from "@/model/guild";
-import { MessageId } from "@/model/message";
-import { UserId } from "@/model/user";
-import { DISCORD_API_URL, DiscordApiError, DiscordRest, ReactionType } from "@/rest";
+import { AuditLogEntryId, AuditLogEvent } from "#model/audit-log";
+import { ChannelId } from "#model/channel";
+import { GuildId } from "#model/guild";
+import { MessageId } from "#model/message";
+import { UserId } from "#model/user";
+import { DISCORD_API_URL, DiscordApiError, DiscordRest, ReactionType } from "#rest";
 import {
   paginateArchivedThreads,
   paginateAuditLog,
@@ -16,7 +16,7 @@ import {
   paginateGuildBans,
   paginateGuildMembers,
   paginateReactions,
-} from "@/util";
+} from "#util";
 
 const guildId = Schema.decodeSync(GuildId)("100000000000000001");
 const channelId = Schema.decodeSync(ChannelId)("300000000000000001");

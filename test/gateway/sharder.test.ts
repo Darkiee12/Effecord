@@ -20,23 +20,23 @@ import {
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { DiscordConfig, type DiscordGatewayOptions } from "@/config";
-import { ShardStatus, type ShardSnapshot } from "@/gateway";
-import { DiscordGateway } from "@/gateway/client";
+import { DiscordConfig, type DiscordGatewayOptions } from "#config";
+import { ShardStatus, type ShardSnapshot } from "#gateway";
+import { DiscordGateway } from "#gateway/client";
 import {
   GatewayConfigurationError,
   GatewayDiscoveryError,
   GatewayFatalClose,
   GatewaySendError,
-} from "@/gateway/error";
-import { IdentifyLimiter } from "@/gateway/identify-limiter";
-import { MemoryShardStateStore } from "@/gateway/state-store";
-import { ChannelId } from "@/model/channel";
-import { type GatewayEvent, GatewayOpcode as Op } from "@/model/gateway";
-import { GuildId } from "@/model/guild";
-import type { MessageId } from "@/model/message";
-import { DISCORD_API_URL, DiscordRest } from "@/rest/client";
-import { DiscordApiError } from "@/rest/error";
+} from "#gateway/error";
+import { IdentifyLimiter } from "#gateway/identify-limiter";
+import { MemoryShardStateStore } from "#gateway/state-store";
+import { ChannelId } from "#model/channel";
+import { type GatewayEvent, GatewayOpcode as Op } from "#model/gateway";
+import { GuildId } from "#model/guild";
+import type { MessageId } from "#model/message";
+import { DISCORD_API_URL, DiscordRest } from "#rest/client";
+import { DiscordApiError } from "#rest/error";
 import { makeCompressor } from "./compression-fixtures";
 import { gatewayReady, gatewayUser, makeMockGateway } from "./fixtures";
 

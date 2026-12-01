@@ -1,7 +1,7 @@
-import * as Snowflake from "@/model/snowflake";
+import * as Snowflake from "#model/snowflake";
 import { Schema } from "effect";
-import { GuildId } from "@/model/guild/id";
-import { UserId, SkuId } from "@/model/user/user";
+import { GuildId } from "#model/guild/id";
+import { UserId, SkuId } from "#model/user/user";
 import { ApplicationFlags, ApplicationFlagsNew } from "./flags";
 import { Team } from "./team";
 

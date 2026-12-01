@@ -17,7 +17,7 @@ import {
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { DiscordCache } from "@/cache/client";
+import { DiscordCache } from "#cache/client";
 import {
   type CachedChannel,
   type CachedGuild,
@@ -25,24 +25,24 @@ import {
   makeMemoryCacheDrivers,
   memoryDriver,
   memoryParentDriver,
-} from "@/cache/driver";
+} from "#cache/driver";
 import {
   InvalidCacheOptionsError,
   resolveCacheSettings,
   type CacheOptions,
   type GuildCachePolicyOptions,
-} from "@/cache/settings";
-import { channelGuild } from "@/cache/updater";
-import { DiscordGateway, type GatewayDispatch } from "@/gateway/client";
-import { ChannelId, GatewayChannel } from "@/model/channel";
-import { EmojiId } from "@/model/emoji";
-import { decodeGatewayEvent } from "@/model/gateway";
-import { GuildId } from "@/model/guild";
-import { MessageId } from "@/model/message";
-import { RoleId } from "@/model/role";
-import { StickerId } from "@/model/sticker";
-import { UserId } from "@/model/user";
-import { DISCORD_API_URL, DiscordRest } from "@/rest/client";
+} from "#cache/settings";
+import { channelGuild } from "#cache/updater";
+import { DiscordGateway, type GatewayDispatch } from "#gateway/client";
+import { ChannelId, GatewayChannel } from "#model/channel";
+import { EmojiId } from "#model/emoji";
+import { decodeGatewayEvent } from "#model/gateway";
+import { GuildId } from "#model/guild";
+import { MessageId } from "#model/message";
+import { RoleId } from "#model/role";
+import { StickerId } from "#model/sticker";
+import { UserId } from "#model/user";
+import { DISCORD_API_URL, DiscordRest } from "#rest/client";
 import { gatewayReady } from "../gateway/fixtures";
 
 const guildId = Schema.decodeSync(GuildId)("3");

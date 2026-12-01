@@ -1,7 +1,7 @@
 import { HashMap, Schema } from "effect";
-import * as Snowflake from "@/model/snowflake";
-import * as BitSet from "@/util/bitset";
-import { User } from "@/model/user/user";
+import * as Snowflake from "#model/snowflake";
+import * as BitSet from "#util/bitset";
+import { User } from "#model/user/user";
 
 import { MessageApplication } from "./application";
 

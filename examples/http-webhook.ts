@@ -5,15 +5,11 @@ import {
   ModalBuilder as BuilderModal,
 } from "effecord/builders";
 import {
-  type CommandRoute,
   createInteractionHttpHandler,
-  type InteractionContextError,
   InteractionResponse,
   InteractionRouter,
   MessageCommand,
-  type MissingCommandTargetError,
   SlashCommand,
-  type SlashCommandRouterError,
   SlashSubcommand,
   toWebFetchHandler,
   UserCommand,
@@ -80,19 +76,8 @@ const quoteMessage = MessageCommand.global("Quote").handle((_ctx, target) =>
   ),
 );
 
-type WebhookCommandError =
-  | SlashCommandRouterError
-  | MissingCommandTargetError
-  | InteractionContextError;
-
-const commands: ReadonlyArray<CommandRoute<WebhookCommandError>> = [
-  statusCommand,
-  inspectUser,
-  quoteMessage,
-];
-
 const router = InteractionRouter.make({
-  commands,
+  commands: [statusCommand, inspectUser, quoteMessage],
   onError: (error) => Console.error("Webhook dispatch error", error),
 });
 

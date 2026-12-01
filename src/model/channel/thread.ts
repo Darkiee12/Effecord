@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import { UserId } from "@/model/user";
-import { GuildMember } from "@/model/guild/member";
+import { UserId } from "#model/user";
+import { GuildMember } from "#model/guild/member";
 import { ChannelId } from "./id";
 
 export const AutoArchiveDuration = Schema.Literals([60, 1440, 4320, 10080]);

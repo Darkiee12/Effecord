@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import {
   Context,
+  Data,
   Deferred,
   Effect,
   Fiber,
@@ -14,9 +15,9 @@ import {
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { DiscordConfig } from "@/config";
-import { DiscordGateway } from "@/gateway";
-import { MemoryShardStateStore } from "@/gateway/state-store";
+import { DiscordConfig } from "#config";
+import { DiscordGateway } from "#gateway";
+import { MemoryShardStateStore } from "#gateway/state-store";
 import {
   Autocomplete,
   Command,
@@ -32,16 +33,17 @@ import {
   getSubcommand,
   getUserOption,
   InteractionContextError,
+  type InteractionDispatchError,
   InteractionNotFoundError,
   InteractionRouter,
   interactionUser,
   Modal,
   type SelectComponentInteractionData,
-} from "@/interactions";
-import { ApplicationId } from "@/model/application";
-import { type Channel, ChannelId, type DMChannel, type GuildMessageChannel } from "@/model/channel";
-import { GatewayOpcode as Op } from "@/model/gateway";
-import { GuildId, type GuildMember } from "@/model/guild";
+} from "#interactions";
+import { ApplicationId, ApplicationIntegrationType } from "#model/application";
+import { type Channel, ChannelId, type DMChannel, type GuildMessageChannel } from "#model/channel";
+import { GatewayOpcode as Op } from "#model/gateway";
+import { GuildId, type GuildMember } from "#model/guild";
 import {
   type ApplicationCommandInteractionData,
   type ButtonComponentInteractionData,
@@ -50,11 +52,11 @@ import {
   InteractionCallbackType,
   InteractionContextType,
   type ModalSubmitInteractionData,
-} from "@/model/interaction";
-import { AttachmentId } from "@/model/message";
-import { RoleId } from "@/model/role";
-import { type User, UserId } from "@/model/user";
-import { DISCORD_API_URL, DiscordRest } from "@/rest";
+} from "#model/interaction";
+import { AttachmentId } from "#model/message";
+import { RoleId } from "#model/role";
+import { type User, UserId } from "#model/user";
+import { DISCORD_API_URL, DiscordRest } from "#rest";
 import { gatewayReady, makeMockGateway } from "../gateway/fixtures";
 
 const timestamp = "2026-01-01T00:00:00.000Z";
@@ -850,5 +852,297 @@ describe("Command context narrowing and router dispatch", () => {
         }),
       ).pipe(Effect.provide(TestClock.layer())),
     );
+  });
+
+  test("infers heterogeneous errors and services across routes without array annotations", async () => {
+    class SvcA extends Context.Service<SvcA, string>()("test/router/SvcA") {}
+
+    class SvcB extends Context.Service<SvcB, string>()("test/router/SvcB") {}
+
+    class SvcComp extends Context.Service<SvcComp, string>()("test/router/SvcComp") {}
+
+    class SvcModal extends Context.Service<SvcModal, string>()("test/router/SvcModal") {}
+
+    class SvcAuto extends Context.Service<SvcAuto, string>()("test/router/SvcAuto") {}
+
+    class SvcErr extends Context.Service<SvcErr, string>()("test/router/SvcErr") {}
+
+    class ErrA extends Data.TaggedError("ErrA")<{ readonly code: string }> {}
+
+    class ErrB extends Data.TaggedError("ErrB")<{ readonly detail: number }> {}
+
+    class ErrComp extends Data.TaggedError("ErrComp")<Record<never, never>> {}
+
+    class ErrModal extends Data.TaggedError("ErrModal")<Record<never, never>> {}
+
+    class ErrAuto extends Data.TaggedError("ErrAuto")<Record<never, never>> {}
+
+    class ErrLog extends Data.TaggedError("ErrLog")<Record<never, never>> {}
+
+    const cmdA = Command.guild({
+      definition: { name: "alpha", description: "Alpha" },
+      handler: () =>
+        Effect.gen(function* () {
+          const val = yield* SvcA;
+
+          if (val === "fail") {
+            return yield* new ErrA({ code: "bad-alpha" });
+          }
+
+          return {
+            type: InteractionCallbackType.enums.ChannelMessageWithSource,
+            data: { content: val },
+          };
+        }),
+    });
+
+    const cmdB = Command.dm({
+      definition: { name: "beta", description: "Beta" },
+      handler: () =>
+        Effect.gen(function* () {
+          const val = yield* SvcB;
+
+          if (val === "fail") {
+            return yield* new ErrB({ detail: 42 });
+          }
+
+          return {
+            type: InteractionCallbackType.enums.ChannelMessageWithSource,
+            data: { content: val },
+          };
+        }),
+    });
+
+    const router = InteractionRouter.make({
+      commands: [cmdA, cmdB],
+      components: [
+        Component.button("btn_a", () => Effect.fail(new ErrComp())),
+        Component.select("sel_b", () =>
+          Effect.map(SvcComp, (value) => ({
+            type: InteractionCallbackType.enums.ChannelMessageWithSource,
+            data: { content: value },
+          })),
+        ),
+      ],
+      modals: [
+        Modal.submit("mod_a", () => Effect.fail(new ErrModal())),
+        Modal.submit("mod_b", () =>
+          Effect.map(SvcModal, (value) => ({
+            type: InteractionCallbackType.enums.ChannelMessageWithSource,
+            data: { content: value },
+          })),
+        ),
+      ],
+      autocompletes: [
+        Autocomplete.handle("auto_a", () => Effect.fail(new ErrAuto())),
+        Autocomplete.handle("auto_b", () =>
+          Effect.map(SvcAuto, (value) => ({
+            type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+            data: { choices: [{ name: value, value }] },
+          })),
+        ),
+      ],
+      onError: (error) => {
+        expectTypeOf<ErrA>().toExtend<typeof error>();
+        expectTypeOf<ErrB>().toExtend<typeof error>();
+        expectTypeOf<ErrComp>().toExtend<typeof error>();
+        expectTypeOf<ErrModal>().toExtend<typeof error>();
+        expectTypeOf<ErrAuto>().toExtend<typeof error>();
+        expectTypeOf<InteractionDispatchError>().toExtend<typeof error>();
+
+        return Effect.flatMap(SvcErr, (tag) =>
+          tag === "fail-log" ? Effect.fail(new ErrLog()) : Effect.void,
+        );
+      },
+    });
+
+    type DispatchEffect = ReturnType<typeof router.dispatch>;
+
+    expectTypeOf<Effect.Error<DispatchEffect>>().toEqualTypeOf<
+      InteractionDispatchError | ErrA | ErrB | ErrComp | ErrModal | ErrAuto
+    >();
+    expectTypeOf<Effect.Services<DispatchEffect>>().toEqualTypeOf<
+      SvcA | SvcB | SvcComp | SvcModal | SvcAuto
+    >();
+    expectTypeOf<Effect.Error<typeof router.handleGateway>>().toEqualTypeOf<ErrLog>();
+    expectTypeOf<Effect.Services<typeof router.handleGateway>>().toEqualTypeOf<
+      DiscordGateway | DiscordRest | SvcA | SvcB | SvcComp | SvcModal | SvcAuto | SvcErr
+    >();
+
+    const checkMalformedRoutes = () => {
+      InteractionRouter.make({
+        commands: [
+          // @ts-expect-error - malformed command route missing handle must be rejected
+          { scope: "guild", definition: { name: "broken", description: "Broken" } },
+        ],
+      });
+    };
+
+    void checkMalformedRoutes;
+
+    const okAlpha = await Effect.runPromise(
+      router
+        .dispatch(decodeInteraction(guildCommandWire("alpha")))
+        .pipe(
+          Effect.provideService(SvcA, "ok-alpha"),
+          Effect.provideService(SvcB, "unused"),
+          Effect.provideService(SvcComp, "unused"),
+          Effect.provideService(SvcModal, "unused"),
+          Effect.provideService(SvcAuto, "unused"),
+        ),
+    );
+
+    const errBeta = await Effect.runPromise(
+      router
+        .dispatch(decodeInteraction(dmCommandWire("beta")))
+        .pipe(
+          Effect.provideService(SvcA, "unused"),
+          Effect.provideService(SvcB, "fail"),
+          Effect.provideService(SvcComp, "unused"),
+          Effect.provideService(SvcModal, "unused"),
+          Effect.provideService(SvcAuto, "unused"),
+          Effect.flip,
+        ),
+    );
+
+    expect(okAlpha).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "ok-alpha" },
+    });
+    expect(errBeta).toBeInstanceOf(ErrB);
+  });
+
+  test("exposes globalDefinitions/guildDefinitions and syncs conditionally via syncGlobalIfChanged and syncGuildIfChanged", async () => {
+    const decodeCommandArray = Schema.decodeUnknownSync(
+      Schema.fromJsonString(Schema.Array(Schema.Record(Schema.String, Schema.Json))),
+    );
+
+    const methodLog: Array<{ method: string; url: string }> = [];
+    let remoteGlobal: Array<Schema.Json> = [];
+    let remoteGuild: Array<Schema.Json> = [];
+
+    const http = HttpClient.make((request) =>
+      Effect.sync(() => {
+        const url = Option.getOrThrow(HttpClientRequest.toUrl(request)).toString();
+        const isGuildEndpoint = url.includes(`/guilds/${guildId}/commands`);
+        methodLog.push({ method: request.method, url });
+
+        if (request.method === "GET") {
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json(isGuildEndpoint ? remoteGuild : remoteGlobal),
+          );
+        }
+
+        const bodyItems = Predicate.isTagged(request.body, "Uint8Array")
+          ? decodeCommandArray(new TextDecoder().decode(request.body.body))
+          : [];
+
+        const stored: Array<Schema.Json> = [];
+
+        for (const [idx, entry] of bodyItems.entries()) {
+          stored.push({
+            id: String(910000000000000001n + BigInt(idx)),
+            type: 1,
+            application_id: String(applicationId),
+            version: "930000000000000001",
+            ...entry,
+          });
+        }
+
+        if (isGuildEndpoint) {
+          remoteGuild = stored;
+        } else {
+          remoteGlobal = stored;
+        }
+
+        return HttpClientResponse.fromWeb(request, Response.json(stored));
+      }),
+    );
+
+    const router = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "ban", description: "Ban a member" },
+          handler: () => Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+        }),
+        Command.dm({
+          definition: { name: "inbox", description: "DM settings" },
+          handler: () => Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+        }),
+        Command.global({
+          definition: { name: "help", description: "Show help" },
+          handler: () => Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+        }),
+      ],
+    });
+
+    expect(router.globalDefinitions).toEqual([
+      {
+        name: "ban",
+        description: "Ban a member",
+        integrationTypes: [ApplicationIntegrationType.enums.GuildInstall],
+        contexts: [InteractionContextType.enums.Guild],
+      },
+      {
+        name: "inbox",
+        description: "DM settings",
+        contexts: [InteractionContextType.enums.BotDm],
+      },
+      {
+        name: "help",
+        description: "Show help",
+      },
+    ]);
+
+    expect(router.guildDefinitions).toEqual([
+      { name: "ban", description: "Ban a member" },
+      { name: "help", description: "Show help" },
+    ]);
+
+    const results = await Effect.runPromise(
+      Effect.gen(function* () {
+        const g1 = yield* router.syncGlobalIfChanged(applicationId);
+        const g2 = yield* router.syncGlobalIfChanged(applicationId);
+        const s1 = yield* router.syncGuildIfChanged(applicationId, guildId);
+        const s2 = yield* router.syncGuildIfChanged(applicationId, guildId);
+
+        return { g1, g2, s1, s2 };
+      }).pipe(
+        Effect.provide(
+          DiscordRest.layer(Redacted.make("bot-token")).pipe(
+            Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+          ),
+        ),
+      ),
+    );
+
+    expect(results.g1.updated).toBe(true);
+    expect(results.g2.updated).toBe(false);
+    expect(results.s1.updated).toBe(true);
+    expect(results.s2.updated).toBe(false);
+    expect(methodLog).toEqual([
+      {
+        method: "GET",
+        url: `${DISCORD_API_URL}/applications/${applicationId}/commands?with_localizations=true`,
+      },
+      { method: "PUT", url: `${DISCORD_API_URL}/applications/${applicationId}/commands` },
+      {
+        method: "GET",
+        url: `${DISCORD_API_URL}/applications/${applicationId}/commands?with_localizations=true`,
+      },
+      {
+        method: "GET",
+        url: `${DISCORD_API_URL}/applications/${applicationId}/guilds/${guildId}/commands?with_localizations=true`,
+      },
+      {
+        method: "PUT",
+        url: `${DISCORD_API_URL}/applications/${applicationId}/guilds/${guildId}/commands`,
+      },
+      {
+        method: "GET",
+        url: `${DISCORD_API_URL}/applications/${applicationId}/guilds/${guildId}/commands?with_localizations=true`,
+      },
+    ]);
   });
 });

@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import { DateTime, Effect, Result, Schema } from "effect";
 
-import { EmbedBuilder, EmbedValidationError } from "@/builders";
-import { Embed, type EmbedField, EmbedFlags, EmbedType } from "@/model/message";
+import { EmbedBuilder, EmbedValidationError } from "#builders";
+import { Embed, type EmbedField, EmbedFlags, EmbedType } from "#model/message";
 
 const requireTimestamp = (timestamp: DateTime.Utc | undefined): DateTime.Utc => {
   if (timestamp === undefined) {

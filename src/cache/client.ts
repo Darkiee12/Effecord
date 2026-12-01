@@ -16,14 +16,14 @@ import {
   Stream,
 } from "effect";
 
-import type { ChannelId, GatewayChannel } from "@/model/channel";
-import type { GuildId } from "@/model/guild";
-import type { MessageId } from "@/model/message";
-import type { RoleId } from "@/model/role";
-import type { UserId } from "@/model/user";
-import { DiscordGateway } from "@/gateway/client";
-import type { GatewayEvent } from "@/model/gateway";
-import { DiscordRest } from "@/rest/client";
+import type { ChannelId, GatewayChannel } from "#model/channel";
+import type { GuildId } from "#model/guild";
+import type { MessageId } from "#model/message";
+import type { RoleId } from "#model/role";
+import type { UserId } from "#model/user";
+import { DiscordGateway } from "#gateway/client";
+import type { GatewayEvent } from "#model/gateway";
+import { DiscordRest } from "#rest/client";
 import {
   DiscordCacheDrivers,
   type CacheDriverError,

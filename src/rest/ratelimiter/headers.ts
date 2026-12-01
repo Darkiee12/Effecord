@@ -1,6 +1,6 @@
 import { Duration, Option, Schema } from "effect";
 import { Headers } from "effect/http";
-import { decodeInteger, decodeNumber } from "@/util/num";
+import { decodeInteger, decodeNumber } from "#util/num";
 
 export const RateLimitScope = Schema.Literals(["user", "global", "shared"]);
 

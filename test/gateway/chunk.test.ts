@@ -16,20 +16,20 @@ import {
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { DiscordConfig } from "@/config";
-import { ChunkGuildTimeoutError, makeChunkGuild, type ChunkGuildTransport } from "@/gateway/chunk";
-import { DiscordGateway } from "@/gateway/client";
-import { GatewaySendError } from "@/gateway/error";
-import { MemoryShardStateStore } from "@/gateway/state-store";
+import { DiscordConfig } from "#config";
+import { ChunkGuildTimeoutError, makeChunkGuild, type ChunkGuildTransport } from "#gateway/chunk";
+import { DiscordGateway } from "#gateway/client";
+import { GatewaySendError } from "#gateway/error";
+import { MemoryShardStateStore } from "#gateway/state-store";
 import {
   decodeGatewayEvent,
   type GatewayCommand,
   type GatewayEvent,
   GatewayOpcode as Op,
-} from "@/model/gateway";
-import { GuildId } from "@/model/guild";
-import { UserId } from "@/model/user";
-import { DiscordRest } from "@/rest/client";
+} from "#model/gateway";
+import { GuildId } from "#model/guild";
+import { UserId } from "#model/user";
+import { DiscordRest } from "#rest/client";
 import { gatewayReady, gatewayUser, makeMockGateway } from "./fixtures";
 
 const guildId = Schema.decodeSync(GuildId)("5");

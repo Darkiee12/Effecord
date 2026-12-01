@@ -1,5 +1,5 @@
 import { HashMap } from "effect";
-import * as BitSet from "@/util/bitset";
+import * as BitSet from "#util/bitset";
 
 // https://docs.discord.com/developers/resources/application#application-object-application-flags
 // NOTE: `flags` is a JSON number (legacy, 31 bits); `flags_new` is a decimal

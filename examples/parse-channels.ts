@@ -1,5 +1,5 @@
 import { Console, Effect, Match, Option, Schema } from "effect";
-import { Channel } from "@/model/channel";
+import { Channel } from "effecord/model/channel";
 
 const token = Option.fromUndefinedOr(Bun.env.DISCORD_TOKEN).pipe(
   Option.filter((value) => value.length > 0),

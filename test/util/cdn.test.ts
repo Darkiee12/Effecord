@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { Exit, Schema } from "effect";
 
-import { EmojiId } from "@/model/emoji";
-import { GuildId, SoundboardSoundId } from "@/model/guild";
-import { RoleId } from "@/model/role";
-import { StickerFormatType, StickerId } from "@/model/sticker";
-import { UserId } from "@/model/user";
+import { EmojiId } from "#model/emoji";
+import { GuildId, SoundboardSoundId } from "#model/guild";
+import { RoleId } from "#model/role";
+import { StickerFormatType, StickerId } from "#model/sticker";
+import { UserId } from "#model/user";
 import {
   CdnImageSize,
   CdnImageSizes,
@@ -22,7 +22,7 @@ import {
   soundboardSoundUrl,
   stickerUrl,
   userAvatarUrl,
-} from "@/util";
+} from "#util";
 
 const userId = Schema.decodeSync(UserId)("80351110224678912");
 const guildId = Schema.decodeSync(GuildId)("290926798626357299");

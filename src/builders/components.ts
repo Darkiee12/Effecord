@@ -1,7 +1,7 @@
 import { Array as Arr, Option, Predicate, Result, Schema } from "effect";
 
-import type { ChannelId } from "@/model/channel";
-import type { EmojiId } from "@/model/emoji";
+import type { ChannelId } from "#model/channel";
+import type { EmojiId } from "#model/emoji";
 import {
   type ActionRowChildComponent,
   type ActionRowComponent,
@@ -45,10 +45,10 @@ import {
   type UnfurledMediaFlags,
   type UnfurledMediaItem,
   type UserSelectComponent,
-} from "@/model/message";
-import type { RoleId } from "@/model/role";
-import type * as Snowflake from "@/model/snowflake";
-import type { SkuId, UserId } from "@/model/user";
+} from "#model/message";
+import type { RoleId } from "#model/role";
+import type * as Snowflake from "#model/snowflake";
+import type { SkuId, UserId } from "#model/user";
 import type {
   AssertAppendLength,
   AssertTupleLength,

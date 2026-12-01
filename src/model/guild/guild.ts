@@ -1,8 +1,8 @@
 import { Schema, Struct } from "effect";
-import { UserId } from "@/model/user";
-import { ChannelId, GatewayChannel } from "@/model/channel";
-import { ApplicationId } from "@/model/application/application";
-import { PermissionFlags } from "@/model/permission/flags";
+import { UserId } from "#model/user";
+import { ChannelId, GatewayChannel } from "#model/channel";
+import { ApplicationId } from "#model/application/application";
+import { PermissionFlags } from "#model/permission/flags";
 import { GuildId } from "./id";
 import {
   AfkTimeout,
@@ -17,11 +17,11 @@ import { SystemChannelFlags } from "./flags";
 import { GuildFeatureValue } from "./features";
 import { WelcomeScreen } from "./welcome";
 import { IncidentsData } from "./incidents";
-import { Role } from "@/model/role";
-import { Emoji } from "@/model/emoji";
-import { Sticker } from "@/model/sticker";
-import { GatewayPresenceSnapshot } from "@/model/presence";
-import { VoiceState } from "@/model/voice";
+import { Role } from "#model/role";
+import { Emoji } from "#model/emoji";
+import { Sticker } from "#model/sticker";
+import { GatewayPresenceSnapshot } from "#model/presence";
+import { VoiceState } from "#model/voice";
 import { GatewayGuildMember } from "./member";
 
 export { GuildId };

@@ -1,7 +1,7 @@
 import { Schema } from "effect";
-import { GuildId } from "@/model/guild/id";
-import { ChannelId } from "@/model/channel/channel";
-import { UserId } from "@/model/user/user";
+import { GuildId } from "#model/guild/id";
+import { ChannelId } from "#model/channel/channel";
+import { UserId } from "#model/user/user";
 import { ScheduledEventId } from "./id";
 
 // https://docs.discord.com/developers/resources/guild-scheduled-event#guild-scheduled-event-object-guild-scheduled-event-privacy-level

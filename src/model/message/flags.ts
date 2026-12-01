@@ -1,5 +1,5 @@
 import { HashMap } from "effect";
-import * as BitSet from "@/util/bitset";
+import * as BitSet from "#util/bitset";
 
 // https://docs.discord.com/developers/resources/message#message-object-message-flags
 // Verified: gaps at 1<<9, 1<<10, 1<<11 are unassigned in current docs.

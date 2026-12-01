@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, test } from "bun:test";
 
 import { Schema } from "effect";
 
-import { Role, RoleBitSet, RoleColors, RoleFlags, RoleTags } from "@/model/role";
+import { Role, RoleBitSet, RoleColors, RoleFlags, RoleTags } from "#model/role";
 
 // Based on the Role Object example in Discord's Permissions documentation.
 const exampleRole = {

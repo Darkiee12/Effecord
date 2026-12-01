@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { ApplicationId } from "@/model/application/application";
+import { ApplicationId } from "#model/application/application";
 
 // Partial application object sent with Rich Presence chat embeds
 // (`message.application`) and Clip attachments (`attachment.application`).

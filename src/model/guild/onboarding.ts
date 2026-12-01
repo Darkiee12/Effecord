@@ -1,9 +1,9 @@
 import { Schema } from "effect";
 import { GuildId } from "./id";
-import { ChannelId } from "@/model/channel/channel";
-import { RoleId } from "@/model/role/id";
-import { EmojiId } from "@/model/emoji/id";
-import * as Snowflake from "@/model/snowflake";
+import { ChannelId } from "#model/channel/channel";
+import { RoleId } from "#model/role/id";
+import { EmojiId } from "#model/emoji/id";
+import * as Snowflake from "#model/snowflake";
 
 export const OnboardingPromptId = Snowflake.fromString.pipe(Schema.brand("OnboardingPromptId"));
 

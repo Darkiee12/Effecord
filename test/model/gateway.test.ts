@@ -1,7 +1,7 @@
 import { expect, expectTypeOf, test } from "bun:test";
 import { Effect, Formatter, Predicate, Redacted, Schema } from "effect";
 
-import { ChannelId } from "@/model/channel";
+import { ChannelId } from "#model/channel";
 import {
   classifyCloseCode,
   decodeGatewayEvent,
@@ -17,11 +17,11 @@ import {
   privilegedGatewayIntents,
   UnknownEvent,
   type VoiceServerUpdate,
-} from "@/model/gateway";
-import { GuildId } from "@/model/guild";
-import { type ApplicationCommandInteraction, InteractionId } from "@/model/interaction";
-import { MessageId } from "@/model/message";
-import { UserId } from "@/model/user";
+} from "#model/gateway";
+import { GuildId } from "#model/guild";
+import { type ApplicationCommandInteraction, InteractionId } from "#model/interaction";
+import { MessageId } from "#model/message";
+import { UserId } from "#model/user";
 
 const redactedString: (value: Redacted.Redacted<string>) => string = String;
 

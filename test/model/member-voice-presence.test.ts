@@ -1,14 +1,14 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import { Formatter, Redacted, Schema, type DateTime } from "effect";
-import type { ChannelId } from "@/model/channel/channel";
-import { User, type UserId } from "@/model/user/user";
+import type { ChannelId } from "#model/channel/channel";
+import { User, type UserId } from "#model/user/user";
 import {
   GatewayGuildMember,
   GuildMember,
   GuildMemberBitSet,
   GuildMemberFlags,
-} from "@/model/guild/member";
-import { VoiceRegion, VoiceState, type VoiceRegionId } from "@/model/voice";
+} from "#model/guild/member";
+import { VoiceRegion, VoiceState, type VoiceRegionId } from "#model/voice";
 import {
   Activity,
   ActivityBitSet,
@@ -17,7 +17,7 @@ import {
   ClientStatus,
   Presence,
   PresenceStatus,
-} from "@/model/presence";
+} from "#model/presence";
 
 const redactedString: (value: Redacted.Redacted<string>) => string = String;
 

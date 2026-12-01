@@ -3,14 +3,18 @@ import { Context, Data, Effect, Layer, Option, Predicate, Redacted, Schema } fro
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import {
+  Autocomplete,
   Command,
   type CommandRoute,
   InteractionContextError,
+  InteractionNotFoundError,
   InteractionRouter,
-} from "@/interactions/router";
+} from "#interactions/router";
 import {
+  type IntegerFocusedOption,
   InvalidCommandOptionError,
   MissingCommandOptionError,
+  type NumberFocusedOption,
   type OptionSlot,
   type ResolvedAttachmentOption,
   type ResolvedChannelOption,
@@ -23,9 +27,10 @@ import {
   type SlashCommandRouterError,
   SlashSubcommand,
   SlashSubcommandGroup,
+  type StringFocusedOption,
   UnknownSubcommandError,
-} from "@/interactions/slash";
-import { ApplicationId, ApplicationIntegrationType } from "@/model/application";
+} from "#interactions/slash";
+import { ApplicationId, ApplicationIntegrationType } from "#model/application";
 import {
   ChannelId,
   type Channel,
@@ -33,20 +38,20 @@ import {
   type DMChannel,
   type GuildMessageChannel,
   KnownChannelType,
-} from "@/model/channel";
-import { GuildId, type GuildMember } from "@/model/guild";
+} from "#model/channel";
+import { GuildId, type GuildMember } from "#model/guild";
 import {
   ApplicationCommandOptionType,
   ApplicationCommandType,
   Interaction,
   InteractionCallbackType,
   InteractionContextType,
-} from "@/model/interaction";
-import { AttachmentId } from "@/model/message";
-import { Permission } from "@/model/permission";
-import { RoleId } from "@/model/role";
-import { type User, UserId } from "@/model/user";
-import { CreateApplicationCommandBody, DISCORD_API_URL, DiscordRest } from "@/rest";
+} from "#model/interaction";
+import { AttachmentId } from "#model/message";
+import { Permission } from "#model/permission";
+import { RoleId } from "#model/role";
+import { type User, UserId } from "#model/user";
+import { CreateApplicationCommandBody, DISCORD_API_URL, DiscordRest } from "#rest";
 
 const timestamp = "2026-01-01T00:00:00.000Z";
 const applicationId = Schema.decodeSync(ApplicationId)("920000000000000001");
@@ -1702,4 +1707,451 @@ describe("SlashSubcommand, SlashSubcommandGroup, and SlashCommandRouter definiti
         expect(dmInGuildErr).toBeInstanceOf(InteractionContextError);
       }),
     ));
+});
+
+const autocompleteGuildWire = (name: string, options: ReadonlyArray<Schema.Json>) => ({
+  id: "900000000000000099",
+  application_id: "920000000000000001",
+  type: 4,
+  token: "auto-token",
+  version: 1,
+  guild_id: "100000000000000001",
+  channel_id: guildTextChannelWire.id,
+  channel: guildTextChannelWire,
+  member: memberWire,
+  data: {
+    id: "910000000000000099",
+    name,
+    type: 1,
+    guild_id: "100000000000000001",
+    options,
+  },
+});
+
+describe("SlashCommand and SlashSubcommand inline autocomplete", () => {
+  test("infers narrowed inline context, propagates E/R through .pipe and chaining, and encodes autocomplete: true", async () => {
+    class AutoSource extends Context.Service<AutoSource, ReadonlyArray<string>>()(
+      "test/slash/AutoSource",
+    ) {}
+
+    class AutoRateLimitError extends Data.TaggedError("AutoRateLimitError")<{
+      readonly option: string;
+    }> {}
+
+    class NumberLookupError extends Data.TaggedError("NumberLookupError")<Record<never, never>> {}
+
+    const withoutAuto = SlashCommand.guild("plain", "Plain")
+      .string("text", "Plain text")
+      .handle(() => Effect.succeed({ type: InteractionCallbackType.enums.Pong }));
+
+    expect(withoutAuto.autocomplete).toBeUndefined();
+
+    const searchCmd = SlashCommand.guild("lookup", "Lookup items")
+      .string("query", "Search query", {
+        required: true,
+        autocomplete: (ctx) => {
+          expectTypeOf(ctx.focused).toEqualTypeOf<StringFocusedOption>();
+          expectTypeOf(ctx.value).toEqualTypeOf<string>();
+
+          return Effect.gen(function* () {
+            const entries = yield* AutoSource;
+
+            if (ctx.value === "fail-auto") {
+              return yield* new AutoRateLimitError({ option: ctx.focused.name });
+            }
+
+            return entries
+              .filter((entry) => entry.startsWith(ctx.value))
+              .map((entry) => ({ name: `Item: ${entry}`, value: entry }));
+          });
+        },
+      })
+      .integer("limit", "Result count", {
+        autocomplete: (ctx) => {
+          expectTypeOf(ctx.focused).toEqualTypeOf<IntegerFocusedOption>();
+          expectTypeOf(ctx.value).toEqualTypeOf<number | string>();
+
+          return Effect.succeed([{ name: `Top ${String(ctx.value)}`, value: 10 }]);
+        },
+      })
+      .number("weight", "Score weight", {
+        autocomplete: (ctx) => {
+          expectTypeOf(ctx.focused).toEqualTypeOf<NumberFocusedOption>();
+          expectTypeOf(ctx.value).toEqualTypeOf<number | string>();
+
+          if (ctx.value === "nan") {
+            return Effect.fail(new NumberLookupError());
+          }
+
+          return Effect.succeed([{ name: "Half", value: 0.5 }]);
+        },
+      })
+      .string("unhandled", "Marked autocomplete only", { autocomplete: true })
+      .handle((_ctx, opts) => {
+        expectTypeOf(opts.query).toEqualTypeOf<string>();
+        expectTypeOf(opts.limit).toEqualTypeOf<Option.Option<number>>();
+        expectTypeOf(opts.weight).toEqualTypeOf<Option.Option<number>>();
+
+        return Effect.succeed({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: { content: opts.query },
+        });
+      });
+
+    const pipedCmd = SlashCommand.guild("piped-lookup", "Piped lookup").pipe(
+      SlashCommand.string("tag", "Tag", {
+        required: true,
+        autocomplete: (ctx) => {
+          expectTypeOf(ctx.focused).toEqualTypeOf<StringFocusedOption>();
+          expectTypeOf(ctx.value).toEqualTypeOf<string>();
+
+          return Effect.map(AutoSource, (items) =>
+            items.map((item) => ({ name: item, value: item })),
+          );
+        },
+      }),
+      SlashCommand.integer("page", "Page", {
+        autocomplete: () => Effect.succeed([{ name: "Page 1", value: 1 }]),
+      }),
+      SlashCommand.number("ratio", "Ratio", {
+        autocomplete: () => Effect.succeed([{ name: "One", value: 1.5 }]),
+      }),
+      SlashCommand.boolean("exact", "Exact match"),
+    );
+
+    const pipedRoute = pipedCmd.handle((_ctx, opts) => {
+      expectTypeOf(opts.exact).toEqualTypeOf<Option.Option<boolean>>();
+
+      return Effect.succeed({
+        type: InteractionCallbackType.enums.ChannelMessageWithSource,
+        data: { content: opts.tag },
+      });
+    });
+
+    const rejectBadChoices = () => {
+      SlashCommand.guild("bad", "Bad").string("q", "Query", {
+        // @ts-expect-error - string option autocomplete cannot return numeric choices
+        autocomplete: () => Effect.succeed([{ name: "One", value: 1 }]),
+      });
+
+      SlashCommand.guild("bad", "Bad").integer("n", "Num", {
+        // @ts-expect-error - integer option autocomplete cannot return string choices
+        autocomplete: () => Effect.succeed([{ name: "One", value: "one" }]),
+      });
+    };
+
+    void rejectBadChoices;
+
+    const encodedDef = Schema.encodeSync(CreateApplicationCommandBody)(
+      SlashCommand.guild("lookup", "Lookup items")
+        .string("query", "Search query", {
+          required: true,
+          autocomplete: () => Effect.succeed([]),
+        })
+        .buildDefinition(),
+    );
+
+    expect(encodedDef.options?.[0]?.autocomplete).toBe(true);
+
+    const overrideCmd = SlashCommand.guild("overridden", "Overridden command")
+      .string("q", "Query", {
+        autocomplete: () => Effect.succeed([{ name: "inline", value: "inline" }]),
+      })
+      .handle(() => Effect.succeed({ type: InteractionCallbackType.enums.Pong }));
+
+    const router = InteractionRouter.make({
+      commands: [searchCmd, pipedRoute, overrideCmd],
+      autocompletes: [
+        Autocomplete.handle("overridden", () =>
+          Effect.succeed({
+            type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+            data: { choices: [{ name: "explicit", value: "explicit" }] },
+          }),
+        ),
+      ],
+    });
+
+    type DispatchEff = ReturnType<typeof router.dispatch>;
+
+    expectTypeOf<AutoRateLimitError>().toExtend<Effect.Error<DispatchEff>>();
+    expectTypeOf<NumberLookupError>().toExtend<Effect.Error<DispatchEff>>();
+    expectTypeOf<AutoSource>().toExtend<Effect.Services<DispatchEff>>();
+
+    const provideAuto = <A, E>(effect: Effect.Effect<A, E, AutoSource>) =>
+      Effect.runPromise(effect.pipe(Effect.provideService(AutoSource, ["effecord", "conducord"])));
+
+    const stringRes = await provideAuto(
+      router.dispatch(
+        decodeInteraction(
+          autocompleteGuildWire("lookup", [
+            { type: 3, name: "query", value: "eff", focused: true },
+          ]),
+        ),
+      ),
+    );
+
+    const intRes = await provideAuto(
+      router.dispatch(
+        decodeInteraction(
+          autocompleteGuildWire("lookup", [{ type: 4, name: "limit", value: "1", focused: true }]),
+        ),
+      ),
+    );
+
+    const numRes = await provideAuto(
+      router.dispatch(
+        decodeInteraction(
+          autocompleteGuildWire("lookup", [
+            { type: 10, name: "weight", value: 0.5, focused: true },
+          ]),
+        ),
+      ),
+    );
+
+    const pipedRes = await provideAuto(
+      router.dispatch(
+        decodeInteraction(
+          autocompleteGuildWire("piped-lookup", [
+            { type: 3, name: "tag", value: "c", focused: true },
+          ]),
+        ),
+      ),
+    );
+
+    const overrideRes = await provideAuto(
+      router.dispatch(
+        decodeInteraction(
+          autocompleteGuildWire("overridden", [{ type: 3, name: "q", value: "x", focused: true }]),
+        ),
+      ),
+    );
+
+    const autoErr = await provideAuto(
+      router
+        .dispatch(
+          decodeInteraction(
+            autocompleteGuildWire("lookup", [
+              { type: 3, name: "query", value: "fail-auto", focused: true },
+            ]),
+          ),
+        )
+        .pipe(Effect.flip),
+    );
+
+    const numErr = await provideAuto(
+      router
+        .dispatch(
+          decodeInteraction(
+            autocompleteGuildWire("lookup", [
+              { type: 10, name: "weight", value: "nan", focused: true },
+            ]),
+          ),
+        )
+        .pipe(Effect.flip),
+    );
+
+    const unhandledErr = await provideAuto(
+      router
+        .dispatch(
+          decodeInteraction(
+            autocompleteGuildWire("lookup", [
+              { type: 3, name: "unhandled", value: "x", focused: true },
+            ]),
+          ),
+        )
+        .pipe(Effect.flip),
+    );
+
+    expect(stringRes).toEqual({
+      type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+      data: { choices: [{ name: "Item: effecord", value: "effecord" }] },
+    });
+    expect(intRes).toEqual({
+      type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+      data: { choices: [{ name: "Top 1", value: 10 }] },
+    });
+    expect(numRes).toEqual({
+      type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+      data: { choices: [{ name: "Half", value: 0.5 }] },
+    });
+    expect(pipedRes).toEqual({
+      type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+      data: {
+        choices: [
+          { name: "effecord", value: "effecord" },
+          { name: "conducord", value: "conducord" },
+        ],
+      },
+    });
+    expect(overrideRes).toEqual({
+      type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+      data: { choices: [{ name: "explicit", value: "explicit" }] },
+    });
+    expect(autoErr).toBeInstanceOf(AutoRateLimitError);
+    expect(numErr).toBeInstanceOf(NumberLookupError);
+    expect(unhandledErr).toBeInstanceOf(InteractionNotFoundError);
+  });
+
+  test("dispatches per-subcommand and grouped inline autocomplete handlers without cross-talk", async () => {
+    class BanTemplates extends Context.Service<BanTemplates, ReadonlyArray<string>>()(
+      "test/slash/BanTemplates",
+    ) {}
+
+    class KickTemplates extends Context.Service<KickTemplates, ReadonlyArray<string>>()(
+      "test/slash/KickTemplates",
+    ) {}
+
+    class TemplateError extends Data.TaggedError("TemplateError")<{
+      readonly source: string;
+    }> {}
+
+    const statusSub = SlashSubcommand.make<"guild">("status", "Check status").handle(() =>
+      Effect.succeed({ type: InteractionCallbackType.enums.Pong }),
+    );
+
+    expect(statusSub.autocomplete).toBeUndefined();
+
+    const directBanSub = SlashSubcommand.make<"guild">("ban", "Ban a member")
+      .pipe(
+        SlashSubcommand.string("reason", "Ban reason", {
+          required: true,
+          autocomplete: (ctx) =>
+            Effect.gen(function* () {
+              const templates = yield* BanTemplates;
+
+              if (ctx.value === "err") {
+                return yield* new TemplateError({ source: "ban" });
+              }
+
+              return templates
+                .filter((t) => t.startsWith(ctx.value))
+                .map((t) => ({ name: `Ban: ${t}`, value: t }));
+            }),
+        }),
+        SlashSubcommand.boolean("silent", "Silent"),
+      )
+      .handle((_ctx, opts) =>
+        Effect.succeed({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: { content: `ban:${opts.reason}` },
+        }),
+      );
+
+    const groupedKickSub = SlashSubcommand.make<"guild">("kick", "Kick a member")
+      .string("reason", "Kick reason", {
+        required: true,
+        autocomplete: (ctx) =>
+          Effect.map(KickTemplates, (templates) =>
+            templates
+              .filter((t) => t.startsWith(ctx.value))
+              .map((t) => ({ name: `Kick: ${t}`, value: t })),
+          ),
+      })
+      .handle((_ctx, opts) =>
+        Effect.succeed({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: { content: `kick:${opts.reason}` },
+        }),
+      );
+
+    const plainRouter = SlashCommand.guild("simple", "Simple router").subcommand(statusSub).build();
+
+    expect(plainRouter.autocomplete).toBeUndefined();
+
+    const modRouter = SlashCommand.guild("mod", "Moderation")
+      .subcommand(statusSub)
+      .subcommand(directBanSub)
+      .subcommandGroup(
+        SlashSubcommandGroup.make<"guild">("actions", "Grouped actions").subcommand(groupedKickSub),
+      )
+      .build();
+
+    const router = InteractionRouter.make({
+      commands: [modRouter],
+    });
+
+    type DispatchEff = ReturnType<typeof router.dispatch>;
+
+    expectTypeOf<TemplateError>().toExtend<Effect.Error<DispatchEff>>();
+    expectTypeOf<BanTemplates | KickTemplates>().toExtend<Effect.Services<DispatchEff>>();
+
+    const provide = <A, E>(effect: Effect.Effect<A, E, BanTemplates | KickTemplates>) =>
+      Effect.runPromise(
+        effect.pipe(
+          Effect.provideService(BanTemplates, ["spam", "scam"]),
+          Effect.provideService(KickTemplates, ["afk", "spamming"]),
+        ),
+      );
+
+    const banAuto = await provide(
+      router.dispatch(
+        decodeInteraction(
+          autocompleteGuildWire("mod", [
+            {
+              type: 1,
+              name: "ban",
+              options: [{ type: 3, name: "reason", value: "sp", focused: true }],
+            },
+          ]),
+        ),
+      ),
+    );
+
+    const kickAuto = await provide(
+      router.dispatch(
+        decodeInteraction(
+          autocompleteGuildWire("mod", [
+            {
+              type: 2,
+              name: "actions",
+              options: [
+                {
+                  type: 1,
+                  name: "kick",
+                  options: [{ type: 3, name: "reason", value: "sp", focused: true }],
+                },
+              ],
+            },
+          ]),
+        ),
+      ),
+    );
+
+    const banAutoErr = await provide(
+      router
+        .dispatch(
+          decodeInteraction(
+            autocompleteGuildWire("mod", [
+              {
+                type: 1,
+                name: "ban",
+                options: [{ type: 3, name: "reason", value: "err", focused: true }],
+              },
+            ]),
+          ),
+        )
+        .pipe(Effect.flip),
+    );
+
+    const statusAutoErr = await provide(
+      router
+        .dispatch(
+          decodeInteraction(
+            autocompleteGuildWire("mod", [{ type: 1, name: "status", options: [] }]),
+          ),
+        )
+        .pipe(Effect.flip),
+    );
+
+    expect(banAuto).toEqual({
+      type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+      data: { choices: [{ name: "Ban: spam", value: "spam" }] },
+    });
+    expect(kickAuto).toEqual({
+      type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+      data: { choices: [{ name: "Kick: spamming", value: "spamming" }] },
+    });
+    expect(banAutoErr).toBeInstanceOf(TemplateError);
+    expect(statusAutoErr).toBeInstanceOf(InteractionNotFoundError);
+  });
 });

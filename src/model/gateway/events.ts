@@ -1,19 +1,19 @@
 import { Data, Effect, Schema } from "effect";
-import { ApplicationFlagsNew, ApplicationId } from "@/model/application";
-import { ChannelId, GatewayChannel } from "@/model/channel";
+import { ApplicationFlagsNew, ApplicationId } from "#model/application";
+import { ChannelId, GatewayChannel } from "#model/channel";
 import {
   GatewayGuild,
   GatewayGuildMemberAdd,
   GatewayGuildMemberUpdate,
   GuildId,
   GuildPatch,
-} from "@/model/guild";
-import { Interaction } from "@/model/interaction";
-import { GatewayMessage, GatewayMessagePatch, MessageId } from "@/model/message";
-import { Presence } from "@/model/presence";
-import { Role, RoleId } from "@/model/role";
-import { User } from "@/model/user";
-import { VoiceState } from "@/model/voice";
+} from "#model/guild";
+import { Interaction } from "#model/interaction";
+import { GatewayMessage, GatewayMessagePatch, MessageId } from "#model/message";
+import { Presence } from "#model/presence";
+import { Role, RoleId } from "#model/role";
+import { User } from "#model/user";
+import { VoiceState } from "#model/voice";
 import { GatewaySessionId, GatewayShard } from "./commands";
 import { gatewayExtraEventDecoders } from "./event-payloads";
 import { GatewayUrl } from "./url";

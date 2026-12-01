@@ -2,10 +2,10 @@ import { expect, test } from "bun:test";
 import { Effect, Layer, Option, Predicate, Redacted, Schema } from "effect";
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { ChannelId } from "@/model/channel";
-import { GuildId } from "@/model/guild";
-import { UserId } from "@/model/user";
-import { DISCORD_API_URL, DiscordRest } from "@/rest";
+import { ChannelId } from "#model/channel";
+import { GuildId } from "#model/guild";
+import { UserId } from "#model/user";
+import { DISCORD_API_URL, DiscordRest } from "#rest";
 
 const userWire = {
   id: "53908099506183680",

@@ -1,13 +1,13 @@
 import { Array as Arr, Effect, Option, Predicate, Struct } from "effect";
 
-import { EmbedBuilder, ModalBuilder, type ModalResponseBody } from "@/builders";
-import type { ApplicationId } from "@/model/application";
-import type { ChannelId, ForumTagId } from "@/model/channel";
+import { EmbedBuilder, ModalBuilder, type ModalResponseBody } from "#builders";
+import type { ApplicationId } from "#model/application";
+import type { ChannelId, ForumTagId } from "#model/channel";
 import {
   type ApplicationCommandOptionChoice,
   InteractionCallbackType,
   type InteractionToken,
-} from "@/model/interaction";
+} from "#model/interaction";
 import {
   type AllowedMentions,
   type Embed,
@@ -16,7 +16,7 @@ import {
   type MessageComponent,
   type MessageFlags,
   type MessageId,
-} from "@/model/message";
+} from "#model/message";
 import {
   type CreateFollowupQuery,
   type CreateInteractionResponseBody,
@@ -28,7 +28,7 @@ import {
   type PartialAttachment,
   type UploadFile,
   type WebhookMessageQuery,
-} from "@/rest";
+} from "#rest";
 
 /**
  * Structural contract satisfied by `EmbedBuilder` and custom embed builder wrappers.

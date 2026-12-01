@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
-import { PermissionFlags } from "@/model/permission";
-import { RoleColor, RoleColors, RoleId } from "@/model/role";
+import { PermissionFlags } from "#model/permission";
+import { RoleColor, RoleColors, RoleId } from "#model/role";
 import { DataUri } from "./common";
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));

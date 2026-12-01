@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
-import { Emoji } from "@/model/emoji";
-import { Sticker } from "@/model/sticker";
+import { Emoji } from "#model/emoji";
+import { Sticker } from "#model/sticker";
 import { GuildFeatureValue } from "./features";
 import { GuildId } from "./id";
 

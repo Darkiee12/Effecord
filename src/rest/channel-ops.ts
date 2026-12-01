@@ -16,7 +16,7 @@ import {
   PrivateThreadChannel,
   PublicThreadChannel,
   type ThreadParentChannel,
-} from "@/model/channel";
+} from "#model/channel";
 import { DiscordRest } from "./client";
 import { type BodySchema, Endpoint, type ResponseSchema, bindEndpoint } from "./endpoint";
 import type { RestExecutor } from "./executor";

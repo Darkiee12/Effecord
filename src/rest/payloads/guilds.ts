@@ -1,6 +1,6 @@
 import { Array as Arr, Option, Schema, SchemaGetter } from "effect";
 
-import { AuditLogEntryId, AuditLogEvent } from "@/model/audit-log";
+import { AuditLogEntryId, AuditLogEvent } from "#model/audit-log";
 import {
   AutoArchiveDuration,
   Channel,
@@ -12,7 +12,7 @@ import {
   KnownChannelType,
   ThreadMember,
   VideoQualityMode,
-} from "@/model/channel";
+} from "#model/channel";
 import {
   AfkTimeout,
   DefaultMessageNotificationLevel,
@@ -23,10 +23,10 @@ import {
   SystemChannelFlags,
   VerificationLevel,
   WelcomeScreenChannel,
-} from "@/model/guild";
-import { PermissionFlags } from "@/model/permission";
-import { RoleColor, RoleId } from "@/model/role";
-import { UserId } from "@/model/user";
+} from "#model/guild";
+import { PermissionFlags } from "#model/permission";
+import { RoleColor, RoleId } from "#model/role";
+import { UserId } from "#model/user";
 import { PartialPermissionOverwrite } from "./channels";
 import { DataUri, Pagination } from "./common";
 

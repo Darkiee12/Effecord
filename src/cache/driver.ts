@@ -1,12 +1,12 @@
 import { Clock, Context, Data, Effect, Layer, MutableHashMap, Option } from "effect";
 
-import type { ChannelId, GatewayChannel } from "@/model/channel";
-import type { GatewayGuild, GatewayPartialMember, GuildId } from "@/model/guild";
-import type { GatewayMessage, MessageId } from "@/model/message";
-import type { GatewayPresenceSnapshot } from "@/model/presence";
-import type { Role, RoleId } from "@/model/role";
-import type { User, UserId } from "@/model/user";
-import type { VoiceState } from "@/model/voice";
+import type { ChannelId, GatewayChannel } from "#model/channel";
+import type { GatewayGuild, GatewayPartialMember, GuildId } from "#model/guild";
+import type { GatewayMessage, MessageId } from "#model/message";
+import type { GatewayPresenceSnapshot } from "#model/presence";
+import type { Role, RoleId } from "#model/role";
+import type { User, UserId } from "#model/user";
+import type { VoiceState } from "#model/voice";
 import { DiscordCacheSettings, type CacheSettings, type ResolvedStorePolicy } from "./settings";
 
 export interface CacheDriver<E, K, V> {

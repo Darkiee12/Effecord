@@ -33,7 +33,7 @@ import {
   type GatewayOutbound,
   type GatewayUrl,
   type PresenceData,
-} from "@/model/gateway";
+} from "#model/gateway";
 import {
   GatewayDecompressor,
   type GatewayCompression,

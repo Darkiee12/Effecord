@@ -1,8 +1,8 @@
 import { Schema } from "effect";
-import { ChannelId } from "@/model/channel/channel";
-import { GuildMember } from "@/model/guild/member";
-import { GuildId } from "@/model/guild/id";
-import { UserId } from "@/model/user/user";
+import { ChannelId } from "#model/channel/channel";
+import { GuildMember } from "#model/guild/member";
+import { GuildId } from "#model/guild/id";
+import { UserId } from "#model/user/user";
 import { VoiceRegionId } from "./id";
 
 // https://docs.discord.com/developers/resources/voice#voice-state-object

@@ -7,14 +7,14 @@ import {
   ApplicationIntegrationTypeConfig,
   ApplicationRoleConnectionMetadata,
   InstallParams,
-} from "@/model/application";
-import { ChannelId } from "@/model/channel";
-import { EmojiId } from "@/model/emoji";
-import { EntitlementId } from "@/model/entitlement";
-import { GuildId, SoundboardSound, SoundboardSoundId } from "@/model/guild";
-import { ScheduledEventId } from "@/model/scheduled-event";
-import { StagePrivacyLevel } from "@/model/stage";
-import { SkuId, User, UserId } from "@/model/user";
+} from "#model/application";
+import { ChannelId } from "#model/channel";
+import { EmojiId } from "#model/emoji";
+import { EntitlementId } from "#model/entitlement";
+import { GuildId, SoundboardSound, SoundboardSoundId } from "#model/guild";
+import { ScheduledEventId } from "#model/scheduled-event";
+import { StagePrivacyLevel } from "#model/stage";
+import { SkuId, User, UserId } from "#model/user";
 import { DataUri, Pagination } from "./common";
 
 const StageTopic = Schema.String.check(Schema.isBetweenLength(1, 120));

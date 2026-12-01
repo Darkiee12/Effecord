@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { Clock, Duration, Effect, Fiber, Option, Random, Ref, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 
-import { GatewayZombieConnection } from "@/gateway/error";
-import { Heartbeat, type HeartbeatMetrics } from "@/gateway/heartbeat";
+import { GatewayZombieConnection } from "#gateway/error";
+import { Heartbeat, type HeartbeatMetrics } from "#gateway/heartbeat";
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(

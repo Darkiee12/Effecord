@@ -8,9 +8,9 @@ import {
   make,
   makeWithInvalidRequestLimit,
   type Permit,
-} from "@/rest/ratelimiter/coordinator";
-import { parseRateLimitHeaders } from "@/rest/ratelimiter/headers";
-import { RateLimit, Route } from "@/rest/types";
+} from "#rest/ratelimiter/coordinator";
+import { parseRateLimitHeaders } from "#rest/ratelimiter/headers";
+import { RateLimit, Route } from "#rest/types";
 
 const route = (pattern: string, path = pattern): Route => ({
   _tag: pattern,

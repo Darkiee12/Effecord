@@ -1,19 +1,19 @@
 import { Schema } from "effect";
 
-import { ApplicationId } from "@/model/application";
-import { AutoModerationRuleId } from "@/model/automod";
-import { ChannelId } from "@/model/channel/id";
-import { EmojiId } from "@/model/emoji";
-import { EntitlementId, SubscriptionId } from "@/model/entitlement";
-import { GuildId, IntegrationId, SoundboardSoundId } from "@/model/guild";
-import { CommandId, InteractionId } from "@/model/interaction";
-import { InviteCode } from "@/model/invite";
-import { MessageId } from "@/model/message/id";
-import { RoleId } from "@/model/role/id";
-import { ScheduledEventId } from "@/model/scheduled-event";
-import { StickerId, StickerPackId } from "@/model/sticker";
-import { SkuId, UserId } from "@/model/user/user";
-import { WebhookId } from "@/model/webhook";
+import { ApplicationId } from "#model/application";
+import { AutoModerationRuleId } from "#model/automod";
+import { ChannelId } from "#model/channel/id";
+import { EmojiId } from "#model/emoji";
+import { EntitlementId, SubscriptionId } from "#model/entitlement";
+import { GuildId, IntegrationId, SoundboardSoundId } from "#model/guild";
+import { CommandId, InteractionId } from "#model/interaction";
+import { InviteCode } from "#model/invite";
+import { MessageId } from "#model/message/id";
+import { RoleId } from "#model/role/id";
+import { ScheduledEventId } from "#model/scheduled-event";
+import { StickerId, StickerPackId } from "#model/sticker";
+import { SkuId, UserId } from "#model/user/user";
+import { WebhookId } from "#model/webhook";
 import {
   InteractionToken,
   PermissionOverwriteTargetId,

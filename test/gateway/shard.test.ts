@@ -18,17 +18,17 @@ import {
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 
-import type { GatewayCompression } from "@/gateway/compression";
-import { GatewayFatalClose } from "@/gateway/error";
-import { startShard } from "@/gateway/shard";
-import { MemoryShardStateStore, ShardStateStore } from "@/gateway/state-store";
+import type { GatewayCompression } from "#gateway/compression";
+import { GatewayFatalClose } from "#gateway/error";
+import { startShard } from "#gateway/shard";
+import { MemoryShardStateStore, ShardStateStore } from "#gateway/state-store";
 import {
   type GatewayDecodeError,
   type GatewayEvent,
   GatewayOpcode as Op,
   GatewayUrl,
   makeGatewayIntents,
-} from "@/model/gateway";
+} from "#model/gateway";
 import { makeCompressor, splitFrame } from "./compression-fixtures";
 import { gatewayReady, makeMockGateway, makeMockGatewayWithWriter } from "./fixtures";
 

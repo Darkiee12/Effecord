@@ -3,11 +3,11 @@ import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema } from "effect
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { DiscordRest, InvalidRestOptionsError } from "@/rest/client";
-import { DiscordApiError, DiscordErrorBody } from "@/rest/error";
-import { DiscordRateLimitCoordinator } from "@/rest/ratelimiter";
-import { InvalidGlobalRateLimitError } from "@/rest/ratelimiter/coordinator";
-import { UserId } from "@/model/user";
+import { DiscordRest, InvalidRestOptionsError } from "#rest/client";
+import { DiscordApiError, DiscordErrorBody } from "#rest/error";
+import { DiscordRateLimitCoordinator } from "#rest/ratelimiter";
+import { InvalidGlobalRateLimitError } from "#rest/ratelimiter/coordinator";
+import { UserId } from "#model/user";
 
 const user = {
   id: "123",

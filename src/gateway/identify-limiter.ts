@@ -1,6 +1,6 @@
 import { Cause, Clock, Data, Deferred, Effect, Exit, Iterable, Option, Semaphore } from "effect";
 
-import type { GatewayBotInfo } from "@/rest/payloads";
+import type { GatewayBotInfo } from "#rest/payloads";
 import type { GatewayDiscoveryError } from "./error";
 
 const IDENTIFY_WINDOW = 5_000;

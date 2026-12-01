@@ -1,5 +1,5 @@
 import { HashMap, Schema } from "effect";
-import * as BitSet from "@/util/bitset";
+import * as BitSet from "#util/bitset";
 
 // https://docs.discord.com/developers/resources/message#embed-object-embed-types
 // Strict: docs list exactly these 8 with no forward-compatibility note.

@@ -1,6 +1,6 @@
 import { Array as Arr, Option, Schema } from "effect";
 
-import { AttachmentId } from "@/model/message/attachment";
+import { AttachmentId } from "#model/message/attachment";
 
 export const ReactionEmoji = Schema.String.check(
   Schema.isMinLength(1),

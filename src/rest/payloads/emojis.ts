@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
-import { Emoji } from "@/model/emoji";
-import { RoleId } from "@/model/role";
+import { Emoji } from "#model/emoji";
+import { RoleId } from "#model/role";
 import { DataUri } from "./common";
 
 const EmojiName = Schema.String.check(Schema.isBetweenLength(2, 32));

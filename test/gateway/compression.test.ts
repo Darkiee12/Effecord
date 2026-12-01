@@ -5,9 +5,9 @@ import {
   GatewayCompression,
   GatewayDecompressionError,
   makeGatewayDecompressor,
-} from "@/gateway/compression";
-import { formatGatewayUrl } from "@/gateway/transport";
-import { GatewayUrl } from "@/model/gateway";
+} from "#gateway/compression";
+import { formatGatewayUrl } from "#gateway/transport";
+import { GatewayUrl } from "#model/gateway";
 import { makeCompressor, splitFrame } from "./compression-fixtures";
 
 const base = Schema.decodeSync(GatewayUrl)("wss://gateway.discord.test/");

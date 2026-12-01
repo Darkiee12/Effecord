@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { GuildId } from "./id";
-import { UserId } from "@/model/user/user";
+import { UserId } from "#model/user/user";
 
 // Minimal creator partial: full user objects are owned by the user module;
 // only UserId is imported to avoid a model-level dependency.

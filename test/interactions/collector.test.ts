@@ -3,17 +3,17 @@ import { Context, Effect, Fiber, Layer, Option, Queue, Redacted, Stream } from "
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { DiscordConfig } from "@/config";
-import { DiscordGateway } from "@/gateway";
-import { MemoryShardStateStore } from "@/gateway/state-store";
+import { DiscordConfig } from "#config";
+import { DiscordGateway } from "#gateway";
+import { MemoryShardStateStore } from "#gateway/state-store";
 import {
   awaitInteraction,
   awaitMessage,
   collectInteractions,
   collectMessages,
-} from "@/interactions";
-import { GatewayOpcode as Op } from "@/model/gateway";
-import { DISCORD_API_URL, DiscordRest } from "@/rest";
+} from "#interactions";
+import { GatewayOpcode as Op } from "#model/gateway";
+import { DISCORD_API_URL, DiscordRest } from "#rest";
 import { gatewayReady, gatewayUser, makeMockGateway } from "../gateway/fixtures";
 
 const token = Redacted.make("collector-test-token");

@@ -1,7 +1,7 @@
 import { Array as Arr, Option, Schema } from "effect";
 
-import { SubscriptionId } from "@/model/entitlement";
-import { UserId } from "@/model/user";
+import { SubscriptionId } from "#model/entitlement";
+import { UserId } from "#model/user";
 import { Pagination } from "./common";
 
 /**

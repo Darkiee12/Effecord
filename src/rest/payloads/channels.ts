@@ -1,6 +1,6 @@
 import { Array as Arr, Option, Schema } from "effect";
 
-import { ApplicationId } from "@/model/application";
+import { ApplicationId } from "#model/application";
 import {
   AutoArchiveDuration,
   Channel,
@@ -15,14 +15,14 @@ import {
   VideoQualityMode,
   VisibleChannelFlags,
   type EditableChannel,
-} from "@/model/channel";
-import { InviteTargetType } from "@/model/invite";
-import { AllowedMentions, Embed, MessageComponent, MessageFlags } from "@/model/message";
-import { PermissionFlags, PermissionOverwriteType } from "@/model/permission";
-import { RoleId } from "@/model/role";
-import { StickerId } from "@/model/sticker";
-import { UserId } from "@/model/user";
-import { WebhookId } from "@/model/webhook";
+} from "#model/channel";
+import { InviteTargetType } from "#model/invite";
+import { AllowedMentions, Embed, MessageComponent, MessageFlags } from "#model/message";
+import { PermissionFlags, PermissionOverwriteType } from "#model/permission";
+import { RoleId } from "#model/role";
+import { StickerId } from "#model/sticker";
+import { UserId } from "#model/user";
+import { WebhookId } from "#model/webhook";
 import { DataUri, Pagination, UploadAttachment } from "./common";
 
 export const PermissionOverwriteTargetId = Schema.Union([RoleId, UserId]);

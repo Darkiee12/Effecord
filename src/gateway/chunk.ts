@@ -10,11 +10,11 @@ import {
   type Scope,
 } from "effect";
 
-import type { GatewayCommand, GatewayEvent, GuildMembersChunk } from "@/model/gateway";
-import { GatewayOpcode as Op } from "@/model/gateway";
-import { GuildId, type GatewayGuildMember } from "@/model/guild";
-import type { GatewayPresenceSnapshot } from "@/model/presence";
-import type { UserId } from "@/model/user";
+import type { GatewayCommand, GatewayEvent, GuildMembersChunk } from "#model/gateway";
+import { GatewayOpcode as Op } from "#model/gateway";
+import { GuildId, type GatewayGuildMember } from "#model/guild";
+import type { GatewayPresenceSnapshot } from "#model/presence";
+import type { UserId } from "#model/user";
 import type { GatewaySendError, GatewaySocketError } from "./error";
 
 const DEFAULT_TIMEOUT: Duration.Input = "30 seconds";

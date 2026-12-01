@@ -1,10 +1,10 @@
 import { Array as Arr, type DateTime, Effect, Option, Order, Result, Stream } from "effect";
 
-import type { AuditLogEntry, AuditLogEntryId, AuditLogEvent } from "@/model/audit-log";
-import { type Channel, type ChannelId, isThreadChannel } from "@/model/channel";
-import type { GuildBan, GuildId, GuildMember } from "@/model/guild";
-import type { Message, MessageId } from "@/model/message";
-import type { User, UserId } from "@/model/user";
+import type { AuditLogEntry, AuditLogEntryId, AuditLogEvent } from "#model/audit-log";
+import { type Channel, type ChannelId, isThreadChannel } from "#model/channel";
+import type { GuildBan, GuildId, GuildMember } from "#model/guild";
+import type { Message, MessageId } from "#model/message";
+import type { User, UserId } from "#model/user";
 import {
   DiscordRest,
   type GetGuildAuditLogQuery,
@@ -17,7 +17,7 @@ import {
   MessagePagination,
   type ReactionEmoji,
   type ReactionType,
-} from "@/rest";
+} from "#rest";
 
 const DEFAULT_MESSAGES_LIMIT = 100;
 const DEFAULT_MEMBERS_LIMIT = 1_000;

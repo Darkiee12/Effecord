@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { GatewayUrl } from "@/model/gateway/url";
+import { GatewayUrl } from "#model/gateway/url";
 
 const SessionStartLimit = Schema.Struct({
   total: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),

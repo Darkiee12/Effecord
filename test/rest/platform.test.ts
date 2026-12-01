@@ -3,13 +3,13 @@ import { Effect, Fiber, Layer, Option, Predicate, Redacted, Schema } from "effec
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { ApplicationId } from "@/model/application";
-import { ChannelId } from "@/model/channel";
-import { EntitlementId } from "@/model/entitlement";
-import { GuildId, SoundboardSoundId } from "@/model/guild";
-import { StagePrivacyLevel } from "@/model/stage";
-import { SkuId, UserId } from "@/model/user";
-import { DISCORD_API_URL, DiscordRest } from "@/rest";
+import { ApplicationId } from "#model/application";
+import { ChannelId } from "#model/channel";
+import { EntitlementId } from "#model/entitlement";
+import { GuildId, SoundboardSoundId } from "#model/guild";
+import { StagePrivacyLevel } from "#model/stage";
+import { SkuId, UserId } from "#model/user";
+import { DISCORD_API_URL, DiscordRest } from "#rest";
 
 const stageInstanceWire = {
   id: "860000000000000001",

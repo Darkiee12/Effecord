@@ -1,10 +1,10 @@
 import { Schema } from "effect";
 
-import { ChannelId } from "@/model/channel";
-import { GuildMemberFlags } from "@/model/guild";
-import { redactedFromValue } from "@/model/redacted";
-import { RoleId } from "@/model/role";
-import { UserId } from "@/model/user";
+import { ChannelId } from "#model/channel";
+import { GuildMemberFlags } from "#model/guild";
+import { redactedFromValue } from "#model/redacted";
+import { RoleId } from "#model/role";
+import { UserId } from "#model/user";
 import { DataUri, Pagination } from "./common";
 
 export const OAuthAccessToken = redactedFromValue(

@@ -7,8 +7,8 @@ import {
   EntryPointCommandHandlerType,
   InteractionContextType,
   LocalizationMap,
-} from "@/model/interaction";
-import { PermissionFlags } from "@/model/permission";
+} from "#model/interaction";
+import { PermissionFlags } from "#model/permission";
 
 /**
  * Query parameters for listing global or guild application commands.

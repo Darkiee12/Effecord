@@ -1,9 +1,9 @@
 import { Schema } from "effect";
 
-import { ApplicationId } from "@/model/application/application";
-import { IntegrationId } from "@/model/audit-log/id";
-import { RoleId } from "@/model/role/id";
-import { User } from "@/model/user";
+import { ApplicationId } from "#model/application/application";
+import { IntegrationId } from "#model/audit-log/id";
+import { RoleId } from "#model/role/id";
+import { User } from "#model/user";
 import { GuildId } from "./id";
 
 export { IntegrationId };

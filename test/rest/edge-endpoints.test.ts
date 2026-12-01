@@ -7,18 +7,18 @@ import {
   ApplicationId,
   ApplicationRoleConnectionMetadata,
   ApplicationRoleConnectionMetadataType,
-} from "@/model/application";
-import { Subscription, SubscriptionId, SubscriptionStatus } from "@/model/entitlement";
-import { GuildId, GuildTemplate } from "@/model/guild";
-import { SkuId, UserId } from "@/model/user";
-import { DISCORD_API_URL, DiscordRest } from "@/rest";
+} from "#model/application";
+import { Subscription, SubscriptionId, SubscriptionStatus } from "#model/entitlement";
+import { GuildId, GuildTemplate } from "#model/guild";
+import { SkuId, UserId } from "#model/user";
+import { DISCORD_API_URL, DiscordRest } from "#rest";
 import {
   CreateGuildFromTemplateBody,
   CreateGuildTemplateBody,
   EditGuildTemplateBody,
   ListSubscriptionsQuery,
   UpdateApplicationRoleConnectionMetadataBody,
-} from "@/rest/payloads";
+} from "#rest/payloads";
 
 const guildIdWire = "100000000000000001";
 const secondGuildIdWire = "100000000000000002";

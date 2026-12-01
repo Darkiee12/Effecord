@@ -1,1 +1,1 @@
-export * from "@/model/emoji/index";
+export * from "#model/emoji/index";

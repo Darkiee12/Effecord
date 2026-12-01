@@ -1,8 +1,8 @@
 import { Schema } from "effect";
-import { GuildId } from "@/model/guild/id";
-import { ChannelId } from "@/model/channel/channel";
-import { RoleId } from "@/model/role/id";
-import { UserId } from "@/model/user/user";
+import { GuildId } from "#model/guild/id";
+import { ChannelId } from "#model/channel/channel";
+import { RoleId } from "#model/role/id";
+import { UserId } from "#model/user/user";
 import { AutoModerationRuleId } from "./id";
 
 // https://docs.discord.com/developers/resources/auto-moderation#auto-moderation-rule-object-event-types

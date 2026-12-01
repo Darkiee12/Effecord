@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { EmojiId } from "@/model/emoji";
+import { EmojiId } from "#model/emoji";
 
 // https://docs.discord.com/developers/resources/poll#poll-media-object-poll-media-object-structure
 // Partial emoji: only id (custom) or name (default) is sent on create.

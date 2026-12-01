@@ -1,10 +1,10 @@
 import { Data, Match, Option, Predicate, Schema } from "effect";
 
-import type { EmojiId } from "@/model/emoji";
-import type { GuildId, SoundboardSoundId } from "@/model/guild";
-import type { RoleId } from "@/model/role";
-import { StickerFormatType, type StickerId } from "@/model/sticker";
-import type { UserId } from "@/model/user";
+import type { EmojiId } from "#model/emoji";
+import type { GuildId, SoundboardSoundId } from "#model/guild";
+import type { RoleId } from "#model/role";
+import { StickerFormatType, type StickerId } from "#model/sticker";
+import type { UserId } from "#model/user";
 import * as Num from "./num";
 
 /**

@@ -10,9 +10,9 @@ import {
   ThreadMember,
   ThreadMetadata,
   VideoQualityMode,
-} from "@/model/channel";
-import { UserId } from "@/model/user";
-import { EmojiId } from "@/model/emoji";
+} from "#model/channel";
+import { UserId } from "#model/user";
+import { EmojiId } from "#model/emoji";
 
 type ExpectedReaction =
   | { readonly emojiId: EmojiId; readonly emojiName: null }

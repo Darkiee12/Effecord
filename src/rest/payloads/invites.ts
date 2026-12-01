@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { ScheduledEventId } from "@/model/scheduled-event";
+import { ScheduledEventId } from "#model/scheduled-event";
 
 /**
  * Query parameters for `GET /invites/{invite.code}`.

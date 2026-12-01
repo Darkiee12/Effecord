@@ -3,26 +3,26 @@ import { DateTime, Effect, Fiber, Layer, Option, Predicate, Redacted, Schema } f
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { ApplicationId } from "@/model/application";
+import { ApplicationId } from "#model/application";
 import {
   AutoModerationActionType,
   AutoModerationEventType,
   AutoModerationRuleId,
   AutoModerationTriggerType,
-} from "@/model/automod";
-import { ChannelId } from "@/model/channel";
-import { EmojiId } from "@/model/emoji";
-import { GuildId } from "@/model/guild";
-import { RoleId } from "@/model/role";
+} from "#model/automod";
+import { ChannelId } from "#model/channel";
+import { EmojiId } from "#model/emoji";
+import { GuildId } from "#model/guild";
+import { RoleId } from "#model/role";
 import {
   ScheduledEventEntityType,
   ScheduledEventId,
   ScheduledEventPrivacyLevel,
   ScheduledEventStatus,
-} from "@/model/scheduled-event";
-import { StickerId, StickerPackId } from "@/model/sticker";
-import { UserId } from "@/model/user";
-import { DISCORD_API_URL, DiscordRest } from "@/rest";
+} from "#model/scheduled-event";
+import { StickerId, StickerPackId } from "#model/sticker";
+import { UserId } from "#model/user";
+import { DISCORD_API_URL, DiscordRest } from "#rest";
 
 const userWire = {
   id: "53908099506183680",

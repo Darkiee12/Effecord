@@ -18,14 +18,14 @@ import {
   KnownChannelType,
   PublicThreadChannel,
   type ThreadParentChannel,
-} from "@/model/channel";
-import { EmojiId } from "@/model/emoji";
-import { MessageId } from "@/model/message";
-import { Permission, PermissionOverwriteType } from "@/model/permission";
-import { RoleId } from "@/model/role";
-import { UserId } from "@/model/user";
-import { WebhookId } from "@/model/webhook";
-import { ChannelOps, DISCORD_API_URL, DiscordRest } from "@/rest";
+} from "#model/channel";
+import { EmojiId } from "#model/emoji";
+import { MessageId } from "#model/message";
+import { Permission, PermissionOverwriteType } from "#model/permission";
+import { RoleId } from "#model/role";
+import { UserId } from "#model/user";
+import { WebhookId } from "#model/webhook";
+import { ChannelOps, DISCORD_API_URL, DiscordRest } from "#rest";
 
 const textChannelWire = {
   id: "300000000000000001",

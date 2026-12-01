@@ -1,9 +1,9 @@
 import { Schema } from "effect";
-import { GuildId } from "@/model/guild/id";
-import { ChannelId } from "@/model/channel/channel";
-import { redactedFromValue } from "@/model/redacted";
-import { UserId } from "@/model/user/user";
-import { ApplicationId } from "@/model/application/application";
+import { GuildId } from "#model/guild/id";
+import { ChannelId } from "#model/channel/channel";
+import { redactedFromValue } from "#model/redacted";
+import { UserId } from "#model/user/user";
+import { ApplicationId } from "#model/application/application";
 import { WebhookId } from "./id";
 
 export const WebhookToken = redactedFromValue(

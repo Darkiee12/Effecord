@@ -1,18 +1,18 @@
 import { Effect, Match, Option, Pipeable, Predicate, Record, Schema, type Struct } from "effect";
 
-import type { ApplicationIntegrationType } from "@/model/application";
+import type { ApplicationIntegrationType } from "#model/application";
 import {
   ApplicationCommandType,
   type InteractionContextType,
   type LocalizationMap,
   type MessageCommandInteractionData,
   type UserCommandInteractionData,
-} from "@/model/interaction";
-import type { Message, MessageId } from "@/model/message";
-import type { PermissionFlags } from "@/model/permission";
-import * as Snowflake from "@/model/snowflake";
-import type { User, UserId } from "@/model/user";
-import type { CreateApplicationCommandBody, CreateInteractionResponseBody } from "@/rest";
+} from "#model/interaction";
+import type { Message, MessageId } from "#model/message";
+import type { PermissionFlags } from "#model/permission";
+import * as Snowflake from "#model/snowflake";
+import type { User, UserId } from "#model/user";
+import type { CreateApplicationCommandBody, CreateInteractionResponseBody } from "#rest";
 import { Command, type CommandRoute, type CommandScope, InteractionContextError } from "./router";
 import type { CommandContextFor, ResolvedMember } from "./slash";
 

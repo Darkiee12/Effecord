@@ -28,7 +28,7 @@ import {
   TextInputComponent,
   ThumbnailComponent,
   UserSelectComponent,
-} from "@/model/message";
+} from "#model/message";
 
 describe("component types", () => {
   test("keeps documented numeric values and rejects gaps", () => {

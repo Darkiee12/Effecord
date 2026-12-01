@@ -1,15 +1,15 @@
 import { Effect, Schema } from "effect";
-import { ApplicationId } from "@/model/application";
-import { AuditLogEntry } from "@/model/audit-log";
+import { ApplicationId } from "#model/application";
+import { AuditLogEntry } from "#model/audit-log";
 import {
   AutoModerationAction,
   AutoModerationRule,
   AutoModerationRuleId,
   AutoModerationTriggerType,
-} from "@/model/automod";
-import { ChannelId, GatewayChannel, ThreadMember } from "@/model/channel";
-import { Emoji, EmojiPartial } from "@/model/emoji";
-import { Entitlement, Subscription, SubscriptionId, SubscriptionStatus } from "@/model/entitlement";
+} from "#model/automod";
+import { ChannelId, GatewayChannel, ThreadMember } from "#model/channel";
+import { Emoji, EmojiPartial } from "#model/emoji";
+import { Entitlement, Subscription, SubscriptionId, SubscriptionStatus } from "#model/entitlement";
 import {
   GatewayGuildMember,
   GuildId,
@@ -18,17 +18,17 @@ import {
   IntegrationId,
   SoundboardSound,
   SoundboardSoundId,
-} from "@/model/guild";
-import { GuildApplicationCommandPermissions } from "@/model/interaction";
-import { InviteApplication, InviteCode, InviteTargetType } from "@/model/invite";
-import { MessageId } from "@/model/message";
-import { GatewayPresenceSnapshot } from "@/model/presence";
-import { redactedFromValue } from "@/model/redacted";
-import { RoleId } from "@/model/role";
-import { GuildScheduledEvent, ScheduledEventId } from "@/model/scheduled-event";
-import { StageInstance } from "@/model/stage";
-import { Sticker } from "@/model/sticker";
-import { User, UserId } from "@/model/user";
+} from "#model/guild";
+import { GuildApplicationCommandPermissions } from "#model/interaction";
+import { InviteApplication, InviteCode, InviteTargetType } from "#model/invite";
+import { MessageId } from "#model/message";
+import { GatewayPresenceSnapshot } from "#model/presence";
+import { redactedFromValue } from "#model/redacted";
+import { RoleId } from "#model/role";
+import { GuildScheduledEvent, ScheduledEventId } from "#model/scheduled-event";
+import { StageInstance } from "#model/stage";
+import { Sticker } from "#model/sticker";
+import { User, UserId } from "#model/user";
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));

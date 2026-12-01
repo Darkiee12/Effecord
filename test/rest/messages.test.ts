@@ -3,10 +3,10 @@ import { DateTime, Effect, Fiber, Layer, Option, Predicate, Redacted, Schema } f
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { ChannelId } from "@/model/channel";
-import { AttachmentId, MessageId } from "@/model/message";
-import { UserId } from "@/model/user";
-import { DISCORD_API_URL, DiscordRest, ReactionType } from "@/rest";
+import { ChannelId } from "#model/channel";
+import { AttachmentId, MessageId } from "#model/message";
+import { UserId } from "#model/user";
+import { DISCORD_API_URL, DiscordRest, ReactionType } from "#rest";
 
 const userWire = {
   id: "53908099506183680",

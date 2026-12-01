@@ -1,6 +1,6 @@
 import { Data, Effect, Option, Predicate, Schema } from "effect";
 
-import { Interaction } from "@/model/interaction";
+import { Interaction } from "#model/interaction";
 
 const ED25519_PUBLIC_KEY_BYTES = 32;
 const ED25519_SIGNATURE_BYTES = 64;

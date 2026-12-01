@@ -1,8 +1,8 @@
 import { Schema } from "effect";
-import { ChannelId } from "@/model/channel/channel";
-import { MessageId } from "@/model/channel/message";
-import { UserId } from "@/model/user/user";
-import { ApplicationId } from "@/model/application/application";
+import { ChannelId } from "#model/channel/channel";
+import { MessageId } from "#model/channel/message";
+import { UserId } from "#model/user/user";
+import { ApplicationId } from "#model/application/application";
 import { IntegrationId, AuditLogEntryId } from "./id";
 import { AuditLogEvent } from "./event";
 

@@ -1,14 +1,14 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import { Formatter, Redacted, Schema } from "effect";
 
-import { ChannelId } from "@/model/channel";
+import { ChannelId } from "#model/channel";
 import {
   ApplicationCommand as ModelApplicationCommand,
   CommandId as ModelCommandId,
   Interaction as ModelInteraction,
   InteractionId as ModelInteractionId,
   InteractionModels,
-} from "@/model";
+} from "#model";
 import {
   ApplicationCommand,
   type ApplicationCommandAutocompleteInteraction,
@@ -35,10 +35,10 @@ import {
   type MessageComponentInteraction,
   type ModalSubmitInteraction,
   type PingInteraction,
-} from "@/model/interaction";
-import { AttachmentId, MessageId } from "@/model/message";
-import { RoleId } from "@/model/role";
-import { UserId } from "@/model/user";
+} from "#model/interaction";
+import { AttachmentId, MessageId } from "#model/message";
+import { RoleId } from "#model/role";
+import { UserId } from "#model/user";
 
 const redactedString: (value: Redacted.Redacted<string>) => string = String;
 

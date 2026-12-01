@@ -7,8 +7,8 @@ import {
   InstallParams,
   Team,
   TeamMembershipState,
-} from "@/model/application";
-import { Webhook, WebhookId, WebhookToken, WebhookType } from "@/model/webhook";
+} from "#model/application";
+import { Webhook, WebhookId, WebhookToken, WebhookType } from "#model/webhook";
 import {
   ExtendedInvite,
   GuildInviteFlags,
@@ -16,7 +16,7 @@ import {
   InviteMetadata,
   InviteTargetType,
   InviteType,
-} from "@/model/invite";
+} from "#model/invite";
 
 describe("application resource", () => {
   const wire: typeof Application.Encoded = {

@@ -1,9 +1,9 @@
 import { Layer } from "effect";
 
-import { DiscordCache, type CacheOptions } from "@/cache";
-import { DiscordConfig, type DiscordConfigOptions, type DiscordEnvConfigOptions } from "@/config";
-import { DiscordGateway } from "@/gateway";
-import { DiscordRest } from "@/rest";
+import { DiscordCache, type CacheOptions } from "#cache";
+import { DiscordConfig, type DiscordConfigOptions, type DiscordEnvConfigOptions } from "#config";
+import { DiscordGateway } from "#gateway";
+import { DiscordRest } from "#rest";
 
 export type DiscordClientOptions = DiscordConfigOptions;
 

@@ -1,7 +1,7 @@
 import { Deferred, Effect, Layer, Predicate, Queue, Schema } from "effect";
 import { Socket } from "effect/socket";
 
-import { GatewayTransport } from "@/gateway/transport";
+import { GatewayTransport } from "#gateway/transport";
 
 export const gatewayUser = {
   id: "1",

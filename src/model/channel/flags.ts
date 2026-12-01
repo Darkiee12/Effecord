@@ -1,5 +1,5 @@
 import { HashMap, Schema } from "effect";
-import * as BitSet from "@/util/bitset";
+import * as BitSet from "#util/bitset";
 
 export const ChannelFlag = HashMap.fromIterable([
   ["Pinned", 1 << 1],

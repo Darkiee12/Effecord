@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { PermissionFlags } from "@/model/permission";
+import { PermissionFlags } from "#model/permission";
 import { RoleColor, RoleColors } from "./colors";
 import { RoleFlags } from "./flags";
 import { RoleId } from "./id";

@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import { DateTime, Schema } from "effect";
-import { MessageId as ChannelMessageId } from "@/model/channel/message";
-import { ChannelId } from "@/model/channel/channel";
-import { UserId } from "@/model/user";
+import { MessageId as ChannelMessageId } from "#model/channel/message";
+import { ChannelId } from "#model/channel/channel";
+import { UserId } from "#model/user";
 import {
   AllowedMentions,
   Attachment,
@@ -20,7 +20,7 @@ import {
   MentionChannel,
   Poll,
   RoleSubscriptionData,
-} from "@/model/message";
+} from "#model/message";
 
 const authorWire = {
   id: "53908099506183680",

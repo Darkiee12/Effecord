@@ -2,32 +2,32 @@ import { describe, expect, test } from "bun:test";
 import { Effect, Layer, Option, Predicate, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { Components, EmbedBuilder, ModalBuilder } from "@/builders";
-import { createInteractionHttpHandler } from "@/interactions/http";
+import { Components, EmbedBuilder, ModalBuilder } from "#builders";
+import { createInteractionHttpHandler } from "#interactions/http";
 import {
   InteractionFollowup,
   type InteractionFollowupTarget,
   InteractionResponse,
-} from "@/interactions/response";
-import { Autocomplete, Command, Component, InteractionRouter, Modal } from "@/interactions/router";
-import { SlashCommand } from "@/interactions/slash";
-import { ApplicationId } from "@/model/application";
-import { ChannelId } from "@/model/channel";
-import { Interaction, InteractionCallbackType, InteractionToken } from "@/model/interaction";
+} from "#interactions/response";
+import { Autocomplete, Command, Component, InteractionRouter, Modal } from "#interactions/router";
+import { SlashCommand } from "#interactions/slash";
+import { ApplicationId } from "#model/application";
+import { ChannelId } from "#model/channel";
+import { Interaction, InteractionCallbackType, InteractionToken } from "#model/interaction";
 import {
   AttachmentId,
   MessageBitSet,
   MessageFlags,
   MessageId,
   TextInputStyle,
-} from "@/model/message";
-import { UserId } from "@/model/user";
+} from "#model/message";
+import { UserId } from "#model/user";
 import {
   CreateInteractionResponseBody,
   DISCORD_API_URL,
   DiscordRest,
   InteractionModalCallbackData,
-} from "@/rest";
+} from "#rest";
 
 const timestampIso = "2026-01-01T00:00:00.000Z";
 const applicationId = Schema.decodeSync(ApplicationId)("920000000000000001");

@@ -3,12 +3,12 @@ import { DateTime, Effect, Fiber, Layer, Option, Predicate, Redacted, Schema } f
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { GuildId } from "@/model/guild";
-import { Permission } from "@/model/permission";
-import { RoleId } from "@/model/role";
-import { UserId } from "@/model/user";
-import { DISCORD_API_URL, DiscordRest } from "@/rest";
-import { OAuthAccessToken } from "@/rest/payloads/members";
+import { GuildId } from "#model/guild";
+import { Permission } from "#model/permission";
+import { RoleId } from "#model/role";
+import { UserId } from "#model/user";
+import { DISCORD_API_URL, DiscordRest } from "#rest";
+import { OAuthAccessToken } from "#rest/payloads/members";
 
 const redactedString: (value: Redacted.Redacted<string>) => string = String;
 

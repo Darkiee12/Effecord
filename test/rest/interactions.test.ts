@@ -3,20 +3,20 @@ import { Deferred, Effect, Exit, Fiber, Layer, Option, Predicate, Redacted, Sche
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { ApplicationId } from "@/model/application";
-import { ChannelId } from "@/model/channel";
-import { GuildId } from "@/model/guild";
+import { ApplicationId } from "#model/application";
+import { ChannelId } from "#model/channel";
+import { GuildId } from "#model/guild";
 import {
   ApplicationCommandOptionType,
   ApplicationCommandType,
   CommandId,
   InteractionCallbackType,
   InteractionId,
-} from "@/model/interaction";
-import { AttachmentId, MessageId } from "@/model/message";
-import { DISCORD_API_URL, DiscordRest, InteractionToken } from "@/rest";
-import { Routes } from "@/rest/router";
-import { Route } from "@/rest/types";
+} from "#model/interaction";
+import { AttachmentId, MessageId } from "#model/message";
+import { DISCORD_API_URL, DiscordRest, InteractionToken } from "#rest";
+import { Routes } from "#rest/router";
+import { Route } from "#rest/types";
 
 const redactedString: (value: Redacted.Redacted<string>) => string = String;
 

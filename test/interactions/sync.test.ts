@@ -2,25 +2,25 @@ import { describe, expect, test } from "bun:test";
 import { Effect, Layer, Option, Predicate, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { Command } from "@/interactions/router";
-import { SlashCommand } from "@/interactions/slash";
+import { Command } from "#interactions/router";
+import { SlashCommand } from "#interactions/slash";
 import {
   diffApplicationCommands,
   syncGlobalIfChanged,
   syncGuildIfChanged,
-} from "@/interactions/sync";
-import { ApplicationId, ApplicationIntegrationType } from "@/model/application";
-import { KnownChannelType } from "@/model/channel";
-import { GuildId } from "@/model/guild";
+} from "#interactions/sync";
+import { ApplicationId, ApplicationIntegrationType } from "#model/application";
+import { KnownChannelType } from "#model/channel";
+import { GuildId } from "#model/guild";
 import {
   ApplicationCommand,
   ApplicationCommandOptionType,
   ApplicationCommandType,
   InteractionCallbackType,
   InteractionContextType,
-} from "@/model/interaction";
-import { Permission, PermissionFlags } from "@/model/permission";
-import { type CreateApplicationCommandBody, DiscordRest } from "@/rest";
+} from "#model/interaction";
+import { Permission, PermissionFlags } from "#model/permission";
+import { type CreateApplicationCommandBody, DiscordRest } from "#rest";
 
 const applicationId = Schema.decodeSync(ApplicationId)("920000000000000001");
 const guildId = Schema.decodeSync(GuildId)("100000000000000001");

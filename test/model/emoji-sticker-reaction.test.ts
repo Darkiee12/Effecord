@@ -2,10 +2,10 @@ import { describe, expect, expectTypeOf, test } from "bun:test";
 
 import { Schema } from "effect";
 
-import { Emoji, EmojiId, EmojiPartial } from "@/model/emoji";
-import { RoleId } from "@/model/role/id";
-import { UserId } from "@/model/user";
-import { Reaction, ReactionCountDetails } from "@/model/reaction";
+import { Emoji, EmojiId, EmojiPartial } from "#model/emoji";
+import { RoleId } from "#model/role/id";
+import { UserId } from "#model/user";
+import { Reaction, ReactionCountDetails } from "#model/reaction";
 import {
   Sticker,
   StickerFormatType,
@@ -15,7 +15,7 @@ import {
   StickerPackId,
   StickerPackSkuId,
   StickerType,
-} from "@/model/sticker";
+} from "#model/sticker";
 
 // Guild emoji example from the Discord docs, trimmed to required fields.
 const customEmojiWire = {

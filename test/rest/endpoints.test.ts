@@ -3,15 +3,15 @@ import { Effect, Fiber, Layer, Option, Predicate, Redacted, Schema } from "effec
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
-import { ChannelId } from "@/model/channel";
-import { GatewayUrl } from "@/model/gateway/url";
-import { GuildId } from "@/model/guild";
-import { MessageId, MessageReferenceType } from "@/model/message";
-import { StickerId } from "@/model/sticker";
-import { UserId } from "@/model/user";
-import { DISCORD_API_URL, DiscordRest } from "@/rest/client";
-import { DiscordApiError } from "@/rest/error";
-import { ListChannelMessagesQuery, MessagePagination } from "@/rest/payloads";
+import { ChannelId } from "#model/channel";
+import { GatewayUrl } from "#model/gateway/url";
+import { GuildId } from "#model/guild";
+import { MessageId, MessageReferenceType } from "#model/message";
+import { StickerId } from "#model/sticker";
+import { UserId } from "#model/user";
+import { DISCORD_API_URL, DiscordRest } from "#rest/client";
+import { DiscordApiError } from "#rest/error";
+import { ListChannelMessagesQuery, MessagePagination } from "#rest/payloads";
 
 const userWire = {
   id: "53908099506183680",

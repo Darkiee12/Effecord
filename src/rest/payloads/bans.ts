@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { UserId } from "@/model/user";
+import { UserId } from "#model/user";
 import { Pagination } from "./common";
 
 const DeleteMessageSeconds = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 604_800 }));

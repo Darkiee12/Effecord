@@ -1,11 +1,11 @@
 import { Effect, Match, Option, Schema } from "effect";
 
-import { Application, ApplicationRoleConnectionMetadata } from "@/model/application";
-import { AuditLog } from "@/model/audit-log";
-import { AutoModerationRule } from "@/model/automod";
-import { Channel, ThreadMember } from "@/model/channel";
-import { Emoji } from "@/model/emoji";
-import { Entitlement, Sku, Subscription } from "@/model/entitlement";
+import { Application, ApplicationRoleConnectionMetadata } from "#model/application";
+import { AuditLog } from "#model/audit-log";
+import { AutoModerationRule } from "#model/automod";
+import { Channel, ThreadMember } from "#model/channel";
+import { Emoji } from "#model/emoji";
+import { Entitlement, Sku, Subscription } from "#model/entitlement";
 import {
   BulkBanResponse,
   Guild,
@@ -19,22 +19,22 @@ import {
   IncidentsData,
   SoundboardSound,
   WelcomeScreen,
-} from "@/model/guild";
+} from "#model/guild";
 import {
   ApplicationCommand,
   GuildApplicationCommandPermissions,
   InteractionCallbackResponse,
   InteractionCallbackType,
-} from "@/model/interaction";
-import { Invite } from "@/model/invite";
-import { Message } from "@/model/message";
-import { Role } from "@/model/role";
-import { GuildScheduledEvent } from "@/model/scheduled-event";
-import { StageInstance } from "@/model/stage";
-import { Sticker, StickerPack } from "@/model/sticker";
-import { User } from "@/model/user";
-import { VoiceRegion, VoiceState } from "@/model/voice";
-import { Webhook } from "@/model/webhook";
+} from "#model/interaction";
+import { Invite } from "#model/invite";
+import { Message } from "#model/message";
+import { Role } from "#model/role";
+import { GuildScheduledEvent } from "#model/scheduled-event";
+import { StageInstance } from "#model/stage";
+import { Sticker, StickerPack } from "#model/sticker";
+import { User } from "#model/user";
+import { VoiceRegion, VoiceState } from "#model/voice";
+import { Webhook } from "#model/webhook";
 import { Endpoint } from "./endpoint";
 import { Multipart, UploadFile } from "./multipart";
 import {

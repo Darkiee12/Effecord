@@ -1,20 +1,20 @@
 import { Schema } from "effect";
 
-import { ApplicationId } from "@/model/application";
+import { ApplicationId } from "#model/application";
 import {
   Channel,
   ChannelId,
   ChannelType,
   ThreadMetadata,
   VisibleChannelFlags,
-} from "@/model/channel";
-import { Entitlement } from "@/model/entitlement";
-import { GatewayPartialMember, GuildFeatureValue, GuildId, GuildMember } from "@/model/guild";
-import { Attachment, AttachmentId, Message, MessageId } from "@/model/message";
-import { PermissionFlags } from "@/model/permission";
-import { Role, RoleId } from "@/model/role";
-import * as Snowflake from "@/model/snowflake";
-import { User, UserId } from "@/model/user";
+} from "#model/channel";
+import { Entitlement } from "#model/entitlement";
+import { GatewayPartialMember, GuildFeatureValue, GuildId, GuildMember } from "#model/guild";
+import { Attachment, AttachmentId, Message, MessageId } from "#model/message";
+import { PermissionFlags } from "#model/permission";
+import { Role, RoleId } from "#model/role";
+import * as Snowflake from "#model/snowflake";
+import { User, UserId } from "#model/user";
 import { InteractionContextType } from "./command";
 import { CommandId, InteractionId } from "./id";
 import { InteractionToken } from "./token";

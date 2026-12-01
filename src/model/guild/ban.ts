@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { User, UserId } from "@/model/user";
+import { User, UserId } from "#model/user";
 
 export const GuildBan = Schema.Struct({
   reason: Schema.NullOr(Schema.String),

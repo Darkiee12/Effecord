@@ -1,7 +1,7 @@
 import { Data } from "effect";
-import type { DiscordRest } from "@/rest/client";
+import type { DiscordRest } from "#rest/client";
 import type { Effect } from "effect";
-import type { GatewayDecodeError } from "@/model/gateway";
+import type { GatewayDecodeError } from "#model/gateway";
 
 export class GatewaySocketError extends Data.TaggedError("GatewaySocketError")<{
   readonly cause: unknown;

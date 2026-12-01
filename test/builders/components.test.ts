@@ -67,9 +67,9 @@ import {
   userDefaultValue,
   userSelect,
   withAccentColor,
-} from "@/builders";
-import { ChannelId } from "@/model/channel";
-import { EmojiId } from "@/model/emoji";
+} from "#builders";
+import { ChannelId } from "#model/channel";
+import { EmojiId } from "#model/emoji";
 import {
   type ActionRowComponent,
   ButtonStyle,
@@ -81,10 +81,10 @@ import {
   SeparatorSpacing,
   type StringSelectComponent,
   TextInputStyle,
-} from "@/model/message";
-import { RoleId } from "@/model/role";
-import * as Snowflake from "@/model/snowflake";
-import { SkuId, UserId } from "@/model/user";
+} from "#model/message";
+import { RoleId } from "#model/role";
+import * as Snowflake from "#model/snowflake";
+import { SkuId, UserId } from "#model/user";
 
 const roundTripMessage = (component: MessageComponent): MessageComponent => {
   const wire = Schema.encodeUnknownSync(MessageComponent)(component);

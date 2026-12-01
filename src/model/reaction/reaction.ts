@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { EmojiPartial } from "@/model/emoji";
+import { EmojiPartial } from "#model/emoji";
 
 // https://docs.discord.com/developers/resources/message#reaction-object
 // No `burst_me` field exists in the current docs; burst state is `me_burst`

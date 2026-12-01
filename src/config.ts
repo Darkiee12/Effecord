@@ -1,8 +1,8 @@
 import { Config, Context, type Effect, Layer, Option, type Redacted } from "effect";
 
-import type { GatewayCompression } from "@/gateway/compression";
-import type { GatewayDecodeError, PresenceData } from "@/model/gateway";
-import { makeGatewayIntents, type GatewayIntentBitSet } from "@/model/gateway/intents";
+import type { GatewayCompression } from "#gateway/compression";
+import type { GatewayDecodeError, PresenceData } from "#model/gateway";
+import { makeGatewayIntents, type GatewayIntentBitSet } from "#model/gateway/intents";
 
 export interface ShardRange {
   readonly start: number;

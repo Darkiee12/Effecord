@@ -1,8 +1,8 @@
 import { HashMap, Schema } from "effect";
-import * as BitSet from "@/util/bitset";
-import { ApplicationId } from "@/model/application/application";
-import { EmojiId } from "@/model/emoji";
-import { redactedFromValue } from "@/model/redacted";
+import * as BitSet from "#util/bitset";
+import { ApplicationId } from "#model/application/application";
+import { EmojiId } from "#model/emoji";
+import { redactedFromValue } from "#model/redacted";
 
 // https://docs.discord.com/developers/events/gateway-events#activity-object-activity-types
 // Verified: only 0-5 are documented. No type 6 exists in current docs.

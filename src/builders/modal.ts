@@ -1,6 +1,6 @@
 import { Effect, Option, Pipeable, Predicate, Result, Schema } from "effect";
 
-import { InteractionCallbackType } from "@/model/interaction";
+import { InteractionCallbackType } from "#model/interaction";
 import {
   ComponentType,
   type LabelChildComponent,
@@ -8,11 +8,11 @@ import {
   type TextDisplayComponent,
   type TextInputComponent,
   type TextInputStyle,
-} from "@/model/message";
+} from "#model/message";
 import {
   type CreateInteractionResponseBody,
   InteractionModalCallbackData,
-} from "@/rest/payloads/interactions";
+} from "#rest/payloads/interactions";
 import {
   type LabelExtras,
   type LabelOptions,

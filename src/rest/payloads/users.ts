@@ -1,8 +1,8 @@
 import { Array as Arr, Option, Schema } from "effect";
 
-import { GuildFeatureValue, GuildId } from "@/model/guild";
-import { PermissionFlags } from "@/model/permission";
-import { UserId } from "@/model/user";
+import { GuildFeatureValue, GuildId } from "#model/guild";
+import { PermissionFlags } from "#model/permission";
+import { UserId } from "#model/user";
 import { DataUri, Pagination } from "./common";
 
 /**

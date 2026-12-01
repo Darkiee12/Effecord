@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 
-import { StickerPack } from "@/model/sticker";
+import { StickerPack } from "#model/sticker";
 
 const StickerName = Schema.String.check(Schema.isBetweenLength(2, 30));
 

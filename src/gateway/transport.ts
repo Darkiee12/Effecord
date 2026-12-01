@@ -1,7 +1,7 @@
 import { Context, Effect, Layer, Predicate } from "effect";
 import { Socket } from "effect/socket";
 
-import type { GatewayUrl } from "@/model/gateway/url";
+import type { GatewayUrl } from "#model/gateway/url";
 import type { GatewayCompression } from "./compression";
 import { GatewaySocketError } from "./error";
 

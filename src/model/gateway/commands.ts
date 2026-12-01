@@ -1,9 +1,9 @@
 import { Schema } from "effect";
-import { ChannelId } from "@/model/channel";
-import { GuildId } from "@/model/guild";
-import { ActivityType, PresenceStatus } from "@/model/presence";
-import { redactedFromValue } from "@/model/redacted";
-import { UserId } from "@/model/user";
+import { ChannelId } from "#model/channel";
+import { GuildId } from "#model/guild";
+import { ActivityType, PresenceStatus } from "#model/presence";
+import { redactedFromValue } from "#model/redacted";
+import { UserId } from "#model/user";
 import { GatewayIntents } from "./intents";
 import { GatewayOpcode as Op } from "./opcode";
 
