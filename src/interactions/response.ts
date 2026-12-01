@@ -83,6 +83,47 @@ export interface InteractionDeferOptions {
 }
 
 /**
+ * Unique brand symbol identifying deferred post-ACK interaction responses.
+ */
+export const DeferredInteractionResponseSymbol: unique symbol = Symbol.for(
+  "effecord/DeferredInteractionResponse",
+);
+
+/**
+ * Interaction response pairing an immediate initial callback ACK with a post-ACK Effect followup.
+ */
+export interface DeferredInteractionResponse<out E = never, out R = never> {
+  readonly [DeferredInteractionResponseSymbol]: true;
+  readonly ack: CreateInteractionResponseBody;
+  readonly followup: Effect.Effect<void, E, R>;
+}
+
+/**
+ * Output accepted from command, component, and modal interaction handlers.
+ */
+export type InteractionHandlerOutput<E = never, R = never> =
+  | CreateInteractionResponseBody
+  | DeferredInteractionResponse<E, R>;
+
+/**
+ * Narrow an interaction handler output (or arbitrary value) to `DeferredInteractionResponse`.
+ */
+export function isDeferredInteractionResponse<E = never, R = never>(
+  value: InteractionHandlerOutput<E, R>,
+): value is DeferredInteractionResponse<E, R>;
+export function isDeferredInteractionResponse(
+  value: unknown,
+): value is DeferredInteractionResponse<never, never>;
+export function isDeferredInteractionResponse(
+  value: unknown,
+): value is DeferredInteractionResponse<never, never> {
+  return (
+    Predicate.hasProperty(value, DeferredInteractionResponseSymbol) &&
+    value[DeferredInteractionResponseSymbol] === true
+  );
+}
+
+/**
  * Narrowed `ChannelMessageWithSource` interaction callback payload.
  */
 export type ChannelMessageResponseBody = Extract<
@@ -432,17 +473,39 @@ const modal = (modalOrData: ModalInput): ModalResponseBody => ({
   data: resolveModalData(modalOrData),
 });
 
+const respondAnd = <E = never, R = never>(
+  ack: CreateInteractionResponseBody,
+  followup: Effect.Effect<void, E, R>,
+): DeferredInteractionResponse<E, R> => ({
+  [DeferredInteractionResponseSymbol]: true,
+  ack,
+  followup,
+});
+
+const deferAnd = <E = never, R = never>(
+  followup: Effect.Effect<void, E, R>,
+  options?: InteractionDeferOptions,
+): DeferredInteractionResponse<E, R> => respondAnd(defer(options), followup);
+
+const deferUpdateAnd = <E = never, R = never>(
+  followup: Effect.Effect<void, E, R>,
+): DeferredInteractionResponse<E, R> => respondAnd(deferUpdate(), followup);
+
 /**
- * Pure constructors for initial Discord interaction callback responses (`CreateInteractionResponseBody`).
+ * Pure constructors for initial Discord interaction callback responses (`CreateInteractionResponseBody`)
+ * and deferred post-ACK `DeferredInteractionResponse` pairs.
  */
 export const InteractionResponse = {
   reply,
   ephemeral,
   defer,
+  deferAnd,
   deferUpdate,
+  deferUpdateAnd,
   update,
   autocomplete,
   modal,
+  respondAnd,
 };
 
 const resolveFollowupTarget = (target: FollowupTarget): InteractionFollowupTarget =>

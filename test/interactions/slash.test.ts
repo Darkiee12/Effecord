@@ -10,6 +10,7 @@ import {
   InteractionNotFoundError,
   InteractionRouter,
 } from "#interactions/router";
+import { InteractionResponse } from "#interactions/response";
 import {
   type IntegerFocusedOption,
   InvalidCommandOptionError,
@@ -2153,5 +2154,100 @@ describe("SlashCommand and SlashSubcommand inline autocomplete", () => {
     });
     expect(banAutoErr).toBeInstanceOf(TemplateError);
     expect(statusAutoErr).toBeInstanceOf(InteractionNotFoundError);
+  });
+
+  test("SlashCommand.global(...).handle(...) supports deferAnd with typed service requirements R and errors E", async () => {
+    class AuditLogger extends Context.Service<
+      AuditLogger,
+      { readonly record: (entry: string) => Effect.Effect<void> }
+    >()("test/slash/AuditLogger") {}
+
+    class BackgroundReportError extends Data.TaggedError("BackgroundReportError")<{
+      readonly detail: string;
+    }> {}
+
+    const globalDeferred = SlashCommand.global("report", "Generate report")
+      .string("topic", "Report topic", { required: true })
+      .handle((ctx, opts) =>
+        Effect.succeed(
+          InteractionResponse.deferAnd(
+            Effect.gen(function* () {
+              const logger = yield* AuditLogger;
+
+              if (opts.topic === "fail") {
+                return yield* new BackgroundReportError({ detail: "cannot-generate" });
+              }
+
+              yield* logger.record(`${ctx.user.username}:${opts.topic}`);
+            }),
+            { ephemeral: true },
+          ),
+        ),
+      );
+
+    expectTypeOf(globalDeferred).toExtend<
+      CommandRoute<
+        SlashCommandOptionError | InteractionContextError | BackgroundReportError,
+        AuditLogger
+      >
+    >();
+
+    const router = InteractionRouter.make({
+      commands: [globalDeferred],
+    });
+
+    type DispatchWithFollowupEffect = ReturnType<typeof router.dispatchWithFollowup>;
+
+    expectTypeOf<BackgroundReportError>().toExtend<Effect.Error<DispatchWithFollowupEffect>>();
+    expectTypeOf<AuditLogger>().toExtend<Effect.Services<DispatchWithFollowupEffect>>();
+
+    const recorded: Array<string> = [];
+
+    const auditLayer = Layer.succeed(AuditLogger, {
+      record: (entry) =>
+        Effect.sync(() => {
+          recorded.push(entry);
+        }),
+    });
+
+    const okResult = await Effect.runPromise(
+      router
+        .dispatchWithFollowup(
+          decodeInteraction(
+            guildCommandWire("report", [{ type: 3, name: "topic", value: "latency" }]),
+          ),
+        )
+        .pipe(Effect.provide(auditLayer)),
+    );
+
+    expect(okResult.body).toEqual(InteractionResponse.defer({ ephemeral: true }));
+    expect(Option.isSome(okResult.followup)).toBe(true);
+    expect(recorded).toEqual([]);
+
+    if (Option.isSome(okResult.followup)) {
+      await Effect.runPromise(okResult.followup.value.pipe(Effect.provide(auditLayer)));
+    }
+
+    expect(recorded).toEqual(["mason:latency"]);
+
+    const failResult = await Effect.runPromise(
+      router
+        .dispatchWithFollowup(
+          decodeInteraction(
+            guildCommandWire("report", [{ type: 3, name: "topic", value: "fail" }]),
+          ),
+        )
+        .pipe(Effect.provide(auditLayer)),
+    );
+
+    if (Option.isNone(failResult.followup)) {
+      throw new Error("Expected followup Effect");
+    }
+
+    const followupError = await Effect.runPromise(
+      failResult.followup.value.pipe(Effect.provide(auditLayer), Effect.flip),
+    );
+
+    expect(followupError).toBeInstanceOf(BackgroundReportError);
   });
 });

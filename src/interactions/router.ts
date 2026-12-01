@@ -41,6 +41,8 @@ import {
   type CreateInteractionResponseBody,
   DiscordRest,
 } from "#rest";
+import { ModalFields } from "./modal-fields";
+import { type InteractionHandlerOutput, isDeferredInteractionResponse } from "./response";
 import {
   type CommandSyncError as CommandSyncIfChangedError,
   type CommandSyncOptions,
@@ -157,6 +159,7 @@ export interface SelectComponentContext {
 export interface ModalSubmitContext {
   readonly interaction: ModalSubmitInteraction;
   readonly data: ModalSubmitInteractionData;
+  readonly fields: ModalFields;
   readonly message: Option.Option<Message>;
   readonly user: Option.Option<User>;
   readonly channel: Option.Option<Channel>;
@@ -199,12 +202,21 @@ export class InteractionContextError extends Data.TaggedError("InteractionContex
  */
 export type InteractionDispatchError = InteractionNotFoundError | InteractionContextError;
 
+/**
+ * Result returned by `InteractionRouterInstance.dispatchWithFollowup`, pairing the immediate
+ * ACK response body with an optional post-ACK followup Effect.
+ */
+export interface InteractionDispatchResult<out E = never, out R = never> {
+  readonly body: CreateInteractionResponseBody;
+  readonly followup: Option.Option<Effect.Effect<void, E, R>>;
+}
+
 export interface CommandRoute<out E = never, out R = never> {
   readonly scope: CommandScope;
   readonly definition: CreateApplicationCommandBody;
   readonly handle: (
     interaction: ApplicationCommandInteraction,
-  ) => Effect.Effect<CreateInteractionResponseBody, InteractionContextError | E, R>;
+  ) => Effect.Effect<InteractionHandlerOutput<E, R>, InteractionContextError | E, R>;
   readonly autocomplete?: (
     interaction: ApplicationCommandAutocompleteInteraction,
   ) => Effect.Effect<CreateInteractionResponseBody, InteractionNotFoundError | E, R>;
@@ -214,14 +226,14 @@ export interface ComponentRoute<out E = never, out R = never> {
   readonly matches: (interaction: MessageComponentInteraction) => boolean;
   readonly handle: (
     interaction: MessageComponentInteraction,
-  ) => Effect.Effect<CreateInteractionResponseBody, E, R>;
+  ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>;
 }
 
 export interface ModalRoute<out E = never, out R = never> {
   readonly matches: (interaction: ModalSubmitInteraction) => boolean;
   readonly handle: (
     interaction: ModalSubmitInteraction,
-  ) => Effect.Effect<CreateInteractionResponseBody, E, R>;
+  ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>;
 }
 
 export interface AutocompleteRoute<out E = never, out R = never> {
@@ -491,7 +503,7 @@ export const Command = {
     readonly definition: CreateApplicationCommandBody;
     readonly handler: (
       context: GuildCommandContext,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>;
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>;
   }): CommandRoute<E, R> => ({
     scope: "guild",
     definition: options.definition,
@@ -542,7 +554,7 @@ export const Command = {
     readonly definition: CreateApplicationCommandBody;
     readonly handler: (
       context: DmCommandContext,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>;
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>;
   }): CommandRoute<E, R> => ({
     scope: "dm",
     definition: options.definition,
@@ -579,7 +591,7 @@ export const Command = {
     readonly definition: CreateApplicationCommandBody;
     readonly handler: (
       context: GlobalCommandContext,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>;
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>;
   }): CommandRoute<E, R> => ({
     scope: "global",
     definition: options.definition,
@@ -623,7 +635,7 @@ export const Component = {
     match: StringMatcher,
     handler: (
       context: ButtonComponentContext,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>,
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>,
   ): ComponentRoute<E, R> => ({
     matches: (interaction) =>
       interaction.data.componentType === ComponentType.enums.Button &&
@@ -643,7 +655,7 @@ export const Component = {
     match: StringMatcher,
     handler: (
       context: SelectComponentContext,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>,
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>,
   ): ComponentRoute<E, R> => ({
     matches: (interaction) =>
       interaction.data.componentType !== ComponentType.enums.Button &&
@@ -664,13 +676,14 @@ export const Component = {
 export const Modal = {
   submit: <E = never, R = never>(
     match: StringMatcher,
-    handler: (context: ModalSubmitContext) => Effect.Effect<CreateInteractionResponseBody, E, R>,
+    handler: (context: ModalSubmitContext) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>,
   ): ModalRoute<E, R> => ({
     matches: (interaction) => matchesString(match, interaction.data.customId),
     handle: (interaction) =>
       handler({
         interaction,
         data: interaction.data,
+        fields: ModalFields.from(interaction),
         message: Option.fromUndefinedOr(interaction.message),
         user: interactionUser(interaction),
         channel: Option.fromUndefinedOr(interaction.channel),
@@ -833,6 +846,13 @@ export interface InteractionRouterInstance<
     InteractionDispatchError | CmdE | CompE | ModalE | AutoE,
     CmdR | CompR | ModalR | AutoR
   >;
+  readonly dispatchWithFollowup: (
+    interaction: Interaction,
+  ) => Effect.Effect<
+    InteractionDispatchResult<CmdE | CompE | ModalE, CmdR | CompR | ModalR>,
+    InteractionDispatchError | CmdE | CompE | ModalE | AutoE,
+    CmdR | CompR | ModalR | AutoR
+  >;
   readonly syncGlobal: (
     applicationId: ApplicationId,
   ) => Effect.Effect<ReadonlyArray<ApplicationCommand>, CommandSyncError, DiscordRest>;
@@ -962,17 +982,27 @@ function makeRouter<
   const guildDefinitions: ReadonlyArray<CreateApplicationCommandBody> =
     toGuildCommandDefinitions(commands);
 
-  const dispatch = (
+  const toDispatchResult = <E, R>(
+    output: InteractionHandlerOutput<E, R>,
+  ): InteractionDispatchResult<E, R> =>
+    isDeferredInteractionResponse(output)
+      ? { body: output.ack, followup: Option.some(output.followup) }
+      : { body: output, followup: Option.none() };
+
+  const dispatchWithFollowup = (
     interaction: Interaction,
   ): Effect.Effect<
-    CreateInteractionResponseBody,
+    InteractionDispatchResult<CmdE | CompE | ModalE, CmdR | CompR | ModalR>,
     InteractionDispatchError | CmdE | CompE | ModalE | AutoE,
     CmdR | CompR | ModalR | AutoR
   > =>
     Match.value(interaction).pipe(
       Match.when({ type: InteractionType.enums.Ping }, () =>
-        Effect.succeed<CreateInteractionResponseBody>({
-          type: InteractionCallbackType.enums.Pong,
+        Effect.succeed<InteractionDispatchResult<never, never>>({
+          body: {
+            type: InteractionCallbackType.enums.Pong,
+          },
+          followup: Option.none(),
         }),
       ),
       Match.when({ type: InteractionType.enums.ApplicationCommand }, (commandInteraction) =>
@@ -991,7 +1021,8 @@ function makeRouter<
                   target: commandInteraction.data.name,
                 }),
               ),
-            onSome: (command) => command.handle(commandInteraction),
+            onSome: (command) =>
+              command.handle(commandInteraction).pipe(Effect.map(toDispatchResult)),
           },
         ),
       ),
@@ -1006,14 +1037,20 @@ function makeRouter<
                   target: componentInteraction.data.customId,
                 }),
               ),
-            onSome: (component) => component.handle(componentInteraction),
+            onSome: (component) =>
+              component.handle(componentInteraction).pipe(Effect.map(toDispatchResult)),
           },
         ),
       ),
       Match.when(
         { type: InteractionType.enums.ApplicationCommandAutocomplete },
         (autocompleteInteraction) =>
-          dispatchAutocomplete(autocompleteInteraction, autocompletes, commands),
+          dispatchAutocomplete(autocompleteInteraction, autocompletes, commands).pipe(
+            Effect.map((body): InteractionDispatchResult<never, never> => ({
+              body,
+              followup: Option.none(),
+            })),
+          ),
       ),
       Match.when({ type: InteractionType.enums.ModalSubmit }, (modalInteraction) =>
         Option.match(
@@ -1026,12 +1063,20 @@ function makeRouter<
                   target: modalInteraction.data.customId,
                 }),
               ),
-            onSome: (modal) => modal.handle(modalInteraction),
+            onSome: (modal) => modal.handle(modalInteraction).pipe(Effect.map(toDispatchResult)),
           },
         ),
       ),
       Match.exhaustive,
     );
+
+  const dispatch = (
+    interaction: Interaction,
+  ): Effect.Effect<
+    CreateInteractionResponseBody,
+    InteractionDispatchError | CmdE | CompE | ModalE | AutoE,
+    CmdR | CompR | ModalR | AutoR
+  > => dispatchWithFollowup(interaction).pipe(Effect.map((result) => result.body));
 
   const handleFailure = (
     error: InteractionDispatchError | CmdE | CompE | ModalE | AutoE | CreateResponseError,
@@ -1094,15 +1139,23 @@ function makeRouter<
     return yield* gateway.fromEvent("InteractionCreate").pipe(
       Stream.mapEffect(
         (event) =>
-          dispatch(event.data).pipe(
-            Effect.flatMap((body) =>
-              rest.interactions.createResponse({
-                interactionId: event.data.id,
-                token: event.data.token,
-                body,
-              }),
+          dispatchWithFollowup(event.data).pipe(
+            Effect.flatMap(({ body, followup }) =>
+              rest.interactions
+                .createResponse({
+                  interactionId: event.data.id,
+                  token: event.data.token,
+                  body,
+                })
+                .pipe(
+                  Effect.andThen(
+                    Option.match(followup, {
+                      onNone: () => Effect.void,
+                      onSome: (effect) => effect,
+                    }),
+                  ),
+                ),
             ),
-            Effect.asVoid,
             Effect.catch((error) => handleFailure(error, event.data)),
           ),
         { concurrency: "unbounded", unordered: true },
@@ -1115,6 +1168,7 @@ function makeRouter<
     globalDefinitions,
     guildDefinitions,
     dispatch,
+    dispatchWithFollowup,
     syncGlobal,
     syncGuild,
     syncGlobalIfChanged: syncGlobalIfChangedWithDefs,

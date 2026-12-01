@@ -43,6 +43,7 @@ import type { Role, RoleId } from "#model/role";
 import * as Snowflake from "#model/snowflake";
 import type { User, UserId } from "#model/user";
 import type { CreateApplicationCommandBody, CreateInteractionResponseBody } from "#rest";
+import type { InteractionHandlerOutput } from "./response";
 import {
   Command,
   type CommandRoute,
@@ -439,7 +440,7 @@ interface ScopeAdapter<Scope extends CommandScope> {
     definition: CreateApplicationCommandBody,
     handler: (
       context: CommandContextFor<Scope>,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>,
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>,
     autocomplete?: (
       interaction: ApplicationCommandAutocompleteInteraction,
     ) => Effect.Effect<CreateInteractionResponseBody, InteractionNotFoundError | E, R>,
@@ -1491,7 +1492,7 @@ export interface CompiledSubcommand<
     context: CommandContextFor<Scope>,
     data: ChatInputCommandInteractionData,
     options: ReadonlyArray<ApplicationCommandInteractionDataOption>,
-  ) => Effect.Effect<CreateInteractionResponseBody, SlashCommandOptionError | E, R>;
+  ) => Effect.Effect<InteractionHandlerOutput<E, R>, SlashCommandOptionError | E, R>;
   readonly autocomplete?: (
     interaction: ApplicationCommandAutocompleteInteraction,
     options: ReadonlyArray<ApplicationCommandInteractionDataOption>,
@@ -2607,7 +2608,7 @@ export class SlashSubcommand<
     handler: (
       context: CommandContextFor<Scope>,
       options: Opts,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>,
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>,
   ): CompiledSubcommand<Scope, AutoE | E, AutoR | R> {
     const decode = this.optionAccumulator.decode;
     const autocompletes = this.optionAccumulator.autocompletes;
@@ -2918,7 +2919,7 @@ const dispatchSubcommandTargets = <Scope extends CommandScope, E, R>(
   scope: Scope,
   targets: ReadonlyArray<SubcommandTarget<Scope, E, R>>,
 ): Effect.Effect<
-  CreateInteractionResponseBody,
+  InteractionHandlerOutput<E, R>,
   SlashCommandRouterError | InteractionContextError | E,
   R
 > =>
@@ -3229,7 +3230,7 @@ export class SlashCommandRouter<
     const execute: (
       context: CommandContextFor<Scope>,
     ) => Effect.Effect<
-      CreateInteractionResponseBody,
+      InteractionHandlerOutput<E, R>,
       SlashCommandRouterError | InteractionContextError | E,
       R
     > = (context) => dispatchSubcommandTargets(context, scope, targets);
@@ -3894,7 +3895,7 @@ export class SlashCommand<
     handler: (
       context: CommandContextFor<Scope>,
       options: Opts,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>,
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>,
   ): CommandRoute<SlashCommandOptionError | InteractionContextError | AutoE | E, AutoR | R> {
     const scope = this.adapter.scope;
     const decode = this.optionAccumulator.decode;
@@ -3903,7 +3904,7 @@ export class SlashCommand<
     const execute: (
       context: CommandContextFor<Scope>,
     ) => Effect.Effect<
-      CreateInteractionResponseBody,
+      InteractionHandlerOutput<E, R>,
       SlashCommandOptionError | InteractionContextError | AutoE | E,
       AutoR | R
     > = (context) =>

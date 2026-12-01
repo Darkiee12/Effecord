@@ -1,4 +1,4 @@
-import { HashMap, Schema, SchemaGetter, SchemaTransformation } from "effect";
+import { HashMap, Record, Schema, SchemaGetter, SchemaTransformation } from "effect";
 
 export const make = <Name extends string>(
   identifier: string,
@@ -6,11 +6,44 @@ export const make = <Name extends string>(
 ) => {
   const mask = (flag: Name): bigint => BigInt(HashMap.getUnsafe(definitions, flag));
 
+  const allBits = HashMap.reduce(definitions, 0n, (acc, value) => acc | BigInt(value));
+
+  const buildFlags = (create: (bits: bigint) => BitSet): Readonly<Record<Name, BitSet>> => {
+    const entries = HashMap.toEntries(definitions);
+    const first = entries[0];
+
+    if (first === undefined) {
+      throw new Error(`BitSet "${identifier}" requires at least one flag definition`);
+    }
+
+    const flags = Record.singleton(first[0], create(BigInt(first[1])));
+
+    for (const [name, value] of entries.slice(1)) {
+      Record.assignProperty(flags, name, create(BigInt(value)));
+    }
+
+    return Object.freeze(flags);
+  };
+
   class BitSet extends Schema.Class<BitSet, { readonly brand: unique symbol }>(identifier)({
     bits: Schema.BigInt.check(
       Schema.makeFilter((bits) => bits >= 0n || "Bitfield must be non-negative"),
     ),
   }) {
+    static readonly empty: BitSet = new this({ bits: 0n });
+
+    static readonly all: BitSet = new this({ bits: allBits });
+
+    static readonly flags: Readonly<Record<Name, BitSet>> = buildFlags(
+      (bits) => new this({ bits }),
+    );
+
+    static readonly of = (...flags: ReadonlyArray<Name>): BitSet => {
+      const bits = flags.reduce((acc, flag) => acc | mask(flag), 0n);
+
+      return new BitSet({ bits });
+    };
+
     has(flag: Name): boolean {
       const bit = mask(flag);
 
@@ -91,6 +124,10 @@ export const make = <Name extends string>(
 
   return {
     BitSet,
+    empty: BitSet.empty,
+    all: BitSet.all,
+    of: BitSet.of,
+    flags: BitSet.flags,
     fromString,
     fromNumber,
   };

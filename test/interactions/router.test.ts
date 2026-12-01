@@ -35,6 +35,7 @@ import {
   InteractionContextError,
   type InteractionDispatchError,
   InteractionNotFoundError,
+  InteractionResponse,
   InteractionRouter,
   interactionUser,
   Modal,
@@ -1144,5 +1145,208 @@ describe("Command context narrowing and router dispatch", () => {
         url: `${DISCORD_API_URL}/applications/${applicationId}/guilds/${guildId}/commands?with_localizations=true`,
       },
     ]);
+  });
+
+  test("handleGateway sends createResponse(defer) strictly BEFORE running followup and routes followup errors to onError", async () => {
+    const token = Redacted.make("gateway-defer-token");
+    const hello = { op: Op.Hello, d: { heartbeat_interval: 40_000 } };
+
+    class FollowupFailure extends Data.TaggedError("FollowupFailure")<{ readonly step: string }> {}
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const mock = yield* makeMockGateway;
+          const okDone = yield* Deferred.make<void>();
+          const errDone = yield* Deferred.make<void>();
+          const ackFailDone = yield* Deferred.make<void>();
+
+          const timeline: Array<string> = [];
+          const seenErrors: Array<string> = [];
+
+          const http = HttpClient.make((request) =>
+            Effect.sync(() => {
+              const url = Option.getOrThrow(HttpClientRequest.toUrl(request)).toString();
+
+              if (url.endsWith("/gateway/bot")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    url: "wss://gateway.discord.test/",
+                    shards: 1,
+                    session_start_limit: {
+                      total: 1_000,
+                      remaining: 1_000,
+                      reset_after: 900_000,
+                      max_concurrency: 1,
+                    },
+                  }),
+                );
+              }
+
+              const payload = Predicate.isTagged(request.body, "Uint8Array")
+                ? decodeJson(new TextDecoder().decode(request.body.body))
+                : null;
+
+              if (url.includes("/fail-ack-token/callback")) {
+                timeline.push("ack:fail");
+
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ message: "Unknown interaction" }, { status: 404 }),
+                );
+              }
+
+              timeline.push(`ack:${JSON.stringify(payload)}`);
+
+              return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }));
+            }),
+          );
+
+          const restLayer = DiscordRest.layer(token).pipe(
+            Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+          );
+
+          const gatewayLayer = DiscordGateway.layerWithDependencies.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                DiscordConfig.layer({ token }),
+                restLayer,
+                mock.layer,
+                MemoryShardStateStore,
+              ),
+            ),
+          );
+
+          const services = yield* Layer.build(Layer.merge(restLayer, gatewayLayer));
+          const socket = yield* Queue.take(mock.connections);
+          yield* socket.receive(hello);
+          yield* Queue.take(socket.sent);
+          yield* socket.receive({ op: Op.Dispatch, t: "READY", s: 1, d: gatewayReady });
+
+          const router = InteractionRouter.make({
+            commands: [
+              Command.guild({
+                definition: { name: "slow-ok", description: "Deferred ok" },
+                handler: () =>
+                  Effect.succeed(
+                    InteractionResponse.deferAnd(
+                      Effect.sync(() => {
+                        timeline.push("followup:ok");
+                      }).pipe(Effect.andThen(Deferred.succeed(okDone, undefined)), Effect.asVoid),
+                      { ephemeral: true },
+                    ),
+                  ),
+              }),
+              Command.guild({
+                definition: { name: "slow-err", description: "Deferred error" },
+                handler: () =>
+                  Effect.succeed(
+                    InteractionResponse.deferAnd(
+                      Effect.sync(() => {
+                        timeline.push("followup:err");
+                      }).pipe(
+                        Effect.andThen(Effect.fail(new FollowupFailure({ step: "post-ack" }))),
+                      ),
+                    ),
+                  ),
+              }),
+            ],
+            onError: (error) =>
+              Effect.sync(() => {
+                seenErrors.push(error._tag);
+              }).pipe(
+                Effect.andThen(
+                  Predicate.isTagged(error, "FollowupFailure")
+                    ? Deferred.succeed(errDone, undefined)
+                    : Deferred.succeed(ackFailDone, undefined),
+                ),
+                Effect.asVoid,
+              ),
+          });
+
+          const listenerFiber = yield* router.handleGateway.pipe(
+            Effect.provide(services),
+            Effect.forkChild,
+          );
+
+          yield* TestClock.adjust(0);
+
+          yield* socket.receive({
+            op: Op.Dispatch,
+            t: "INTERACTION_CREATE",
+            s: 2,
+            d: guildCommandWire("slow-ok"),
+          });
+          yield* Deferred.await(okDone);
+
+          yield* socket.receive({
+            op: Op.Dispatch,
+            t: "INTERACTION_CREATE",
+            s: 3,
+            d: guildCommandWire("slow-err"),
+          });
+          yield* Deferred.await(errDone);
+
+          yield* socket.receive({
+            op: Op.Dispatch,
+            t: "INTERACTION_CREATE",
+            s: 4,
+            d: guildCommandWire("slow-ok", [], { token: "fail-ack-token" }),
+          });
+          yield* Deferred.await(ackFailDone);
+
+          yield* Fiber.interrupt(listenerFiber);
+
+          expect(timeline).toEqual([
+            'ack:{"type":5,"data":{"flags":64}}',
+            "followup:ok",
+            'ack:{"type":5}',
+            "followup:err",
+            "ack:fail",
+          ]);
+          expect(seenErrors).toEqual(["FollowupFailure", "DiscordApiError"]);
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    );
+  });
+
+  test("Modal.submit provides ctx.fields and supports deferAnd", async () => {
+    const recordedReasons: Array<Option.Option<string>> = [];
+
+    const router = InteractionRouter.make({
+      modals: [
+        Modal.submit("appeal", (ctx) => {
+          const reason = ctx.fields.getText("reason");
+
+          return Effect.succeed(
+            InteractionResponse.deferAnd(
+              Effect.sync(() => {
+                recordedReasons.push(reason);
+              }),
+              { ephemeral: true },
+            ),
+          );
+        }),
+      ],
+    });
+
+    const modalInteraction = decodeInteraction(modalWire("appeal", "false positive"));
+
+    const ackBody = await Effect.runPromise(router.dispatch(modalInteraction));
+    expect(ackBody).toEqual(InteractionResponse.defer({ ephemeral: true }));
+    expect(recordedReasons).toEqual([]);
+
+    const result = await Effect.runPromise(router.dispatchWithFollowup(modalInteraction));
+
+    expect(result.body).toEqual(InteractionResponse.defer({ ephemeral: true }));
+    expect(Option.isSome(result.followup)).toBe(true);
+    expect(recordedReasons).toEqual([]);
+
+    if (Option.isSome(result.followup)) {
+      await Effect.runPromise(result.followup.value);
+    }
+
+    expect(recordedReasons).toEqual([Option.some("false positive")]);
   });
 });

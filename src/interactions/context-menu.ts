@@ -12,7 +12,8 @@ import type { Message, MessageId } from "#model/message";
 import type { PermissionFlags } from "#model/permission";
 import * as Snowflake from "#model/snowflake";
 import type { User, UserId } from "#model/user";
-import type { CreateApplicationCommandBody, CreateInteractionResponseBody } from "#rest";
+import type { CreateApplicationCommandBody } from "#rest";
+import type { InteractionHandlerOutput } from "./response";
 import { Command, type CommandRoute, type CommandScope, InteractionContextError } from "./router";
 import type { CommandContextFor, ResolvedMember } from "./slash";
 
@@ -51,7 +52,7 @@ interface ScopeAdapter<Scope extends CommandScope> {
     definition: CreateApplicationCommandBody,
     handler: (
       context: CommandContextFor<Scope>,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>,
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>,
   ) => CommandRoute<E, R>;
 }
 
@@ -164,7 +165,7 @@ abstract class ContextMenuCommandBase<Kind extends ContextMenuKind, Scope extend
     handler: (
       context: CommandContextFor<Scope>,
       target: Target,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>,
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>,
   ): CommandRoute<MissingCommandTargetError | InteractionContextError | E, R> {
     return this.adapter.toRoute(this.buildDefinition(), (context) =>
       resolve(context).pipe(Effect.flatMap((target) => handler(context, target))),
@@ -397,7 +398,7 @@ export class UserCommand<Scope extends CommandScope> extends ContextMenuCommandB
     handler: (
       context: CommandContextFor<Scope>,
       target: ResolvedUserTarget,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>,
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>,
   ): CommandRoute<MissingCommandTargetError | InteractionContextError | E, R> {
     const scope = this.adapter.scope;
 
@@ -502,7 +503,7 @@ export class MessageCommand<Scope extends CommandScope> extends ContextMenuComma
     handler: (
       context: CommandContextFor<Scope>,
       target: ResolvedMessageTarget,
-    ) => Effect.Effect<CreateInteractionResponseBody, E, R>,
+    ) => Effect.Effect<InteractionHandlerOutput<E, R>, E, R>,
   ): CommandRoute<MissingCommandTargetError | InteractionContextError | E, R> {
     const scope = this.adapter.scope;
 

@@ -13,3 +13,5 @@ export * from "./slash";
 export * from "./sync";
 
 export * from "./http";
+
+export * from "./modal-fields";

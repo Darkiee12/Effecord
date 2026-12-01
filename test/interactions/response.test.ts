@@ -5,9 +5,11 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { Components, EmbedBuilder, ModalBuilder } from "#builders";
 import { createInteractionHttpHandler } from "#interactions/http";
 import {
+  DeferredInteractionResponseSymbol,
   InteractionFollowup,
   type InteractionFollowupTarget,
   InteractionResponse,
+  isDeferredInteractionResponse,
 } from "#interactions/response";
 import { Autocomplete, Command, Component, InteractionRouter, Modal } from "#interactions/router";
 import { SlashCommand } from "#interactions/slash";
@@ -368,6 +370,47 @@ describe("InteractionResponse pure callback builders", () => {
 
     const modalFromCustomBuilder = InteractionResponse.modal({ build: () => rawModalData });
     expect(modalFromCustomBuilder).toEqual(modalFromRaw);
+  });
+
+  test("deferAnd, deferUpdateAnd, respondAnd produce DeferredInteractionResponse matched by isDeferredInteractionResponse", async () => {
+    const events: Array<string> = [];
+
+    const followupEffect = Effect.sync(() => {
+      events.push("followup-ran");
+    });
+
+    const deferred = InteractionResponse.deferAnd(followupEffect, {
+      ephemeral: true,
+      flags: Schema.decodeSync(MessageFlags)(1 << 12),
+    });
+
+    const deferredUpdate = InteractionResponse.deferUpdateAnd(followupEffect);
+    const customAck = InteractionResponse.reply("Working...");
+    const responded = InteractionResponse.respondAnd(customAck, followupEffect);
+
+    expect(isDeferredInteractionResponse(deferred)).toBe(true);
+    expect(isDeferredInteractionResponse(deferredUpdate)).toBe(true);
+    expect(isDeferredInteractionResponse(responded)).toBe(true);
+    expect(isDeferredInteractionResponse(InteractionResponse.defer())).toBe(false);
+    expect(isDeferredInteractionResponse(customAck)).toBe(false);
+    expect(isDeferredInteractionResponse(null)).toBe(false);
+    expect(isDeferredInteractionResponse("not-a-response")).toBe(false);
+
+    expect(deferred[DeferredInteractionResponseSymbol]).toBe(true);
+    expect(encodeResponse(deferred.ack)).toEqual({
+      type: 5,
+      data: { flags: (1 << 6) | (1 << 12) },
+    });
+
+    expect(deferredUpdate[DeferredInteractionResponseSymbol]).toBe(true);
+    expect(encodeResponse(deferredUpdate.ack)).toEqual({ type: 6 });
+
+    expect(responded[DeferredInteractionResponseSymbol]).toBe(true);
+    expect(responded.ack).toEqual(customAck);
+
+    expect(events).toEqual([]);
+    await Effect.runPromise(deferred.followup);
+    expect(events).toEqual(["followup-ran"]);
   });
 
   test("integrates seamlessly with InteractionRouter and createInteractionHttpHandler", async () => {

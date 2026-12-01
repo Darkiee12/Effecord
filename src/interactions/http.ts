@@ -2,7 +2,11 @@ import { Context, Data, Effect, Exit, Layer, ManagedRuntime, Match, Option, Sche
 
 import { type Interaction, InteractionCallbackType, InteractionType } from "#model/interaction";
 import { CreateInteractionResponseBody } from "#rest";
-import { InteractionContextError, InteractionNotFoundError } from "./router";
+import {
+  InteractionContextError,
+  type InteractionDispatchResult,
+  InteractionNotFoundError,
+} from "./router";
 import { InteractionVerificationError, parseVerifiedInteraction } from "./verify";
 
 const SIGNATURE_HEADER = "x-signature-ed25519";
@@ -23,6 +27,16 @@ export interface InteractionDispatcher<out E = never, out R = never> {
   readonly dispatch: (
     interaction: Interaction,
   ) => Effect.Effect<CreateInteractionResponseBody, E, R>;
+  readonly dispatchWithFollowup?: (
+    interaction: Interaction,
+  ) => Effect.Effect<InteractionDispatchResult<E, R>, E, R>;
+}
+
+/**
+ * Execution context passed by serverless runtimes (such as Cloudflare Workers) to `WebFetchHandler`.
+ */
+export interface WebFetchExecutionContext {
+  readonly waitUntil: (promise: Promise<unknown>) => void;
 }
 
 /**
@@ -31,6 +45,11 @@ export interface InteractionDispatcher<out E = never, out R = never> {
 export interface InteractionHttpHandlerOptions<out E = never, out R = never> {
   readonly publicKey: string;
   readonly router?: InteractionDispatcher<E, R>;
+  readonly waitUntil?: (promise: Promise<unknown>) => void;
+  readonly onBackgroundError?: (
+    cause: unknown,
+    interaction: Interaction,
+  ) => Effect.Effect<void, never, R>;
 }
 
 /**
@@ -38,12 +57,16 @@ export interface InteractionHttpHandlerOptions<out E = never, out R = never> {
  */
 export type InteractionHttpHandler<out E = never, out R = never> = (
   request: Request,
+  executionCtx?: WebFetchExecutionContext,
 ) => Effect.Effect<Response, E, R>;
 
 /**
  * Standard Web Fetch entrypoint signature compatible with `Bun.serve` and Cloudflare Workers.
  */
-export type WebFetchHandler = (request: Request) => Promise<Response>;
+export type WebFetchHandler = (
+  request: Request,
+  executionCtx?: WebFetchExecutionContext,
+) => Promise<Response>;
 
 const jsonResponse = (body: string, status: number): Response =>
   new Response(body, {
@@ -123,11 +146,14 @@ const interactionTarget = (interaction: Interaction): string =>
 const dispatchInteraction = <E, R>(
   interaction: Interaction,
   router: Option.Option<InteractionDispatcher<E, R>>,
-): Effect.Effect<CreateInteractionResponseBody, E | InteractionNotFoundError, R> =>
+): Effect.Effect<InteractionDispatchResult<E, R>, E | InteractionNotFoundError, R> =>
   Match.value(interaction).pipe(
     Match.when({ type: InteractionType.enums.Ping }, () =>
-      Effect.succeed<CreateInteractionResponseBody>({
-        type: InteractionCallbackType.enums.Pong,
+      Effect.succeed<InteractionDispatchResult<never, never>>({
+        body: {
+          type: InteractionCallbackType.enums.Pong,
+        },
+        followup: Option.none(),
       }),
     ),
     Match.orElse((nonPing) =>
@@ -139,18 +165,110 @@ const dispatchInteraction = <E, R>(
               target: interactionTarget(nonPing),
             }),
           ),
-        onSome: (dispatcher) => dispatcher.dispatch(nonPing),
+        onSome: (dispatcher) =>
+          Option.match(Option.fromUndefinedOr(dispatcher.dispatchWithFollowup), {
+            onNone: () =>
+              dispatcher.dispatch(nonPing).pipe(
+                Effect.map((body) => ({
+                  body,
+                  followup: Option.none(),
+                })),
+              ),
+            onSome: (dispatchWithFollowup) => dispatchWithFollowup(nonPing),
+          }),
       }),
     ),
   );
 
+const resolveWaitUntil = (
+  executionCtx: WebFetchExecutionContext | undefined,
+  optionsWaitUntil: ((promise: Promise<unknown>) => void) | undefined,
+): Option.Option<(promise: Promise<unknown>) => void> =>
+  Option.fromUndefinedOr(executionCtx).pipe(
+    Option.map((ctx) => ctx.waitUntil),
+    Option.orElse(() => Option.fromUndefinedOr(optionsWaitUntil)),
+  );
+
+const logBackgroundWarning = (message: string, cause: unknown, interaction: Interaction) =>
+  Effect.logWarning(message, cause).pipe(
+    Effect.annotateLogs({
+      interactionId: interaction.id,
+      interactionType: interaction.type,
+    }),
+  );
+
+const handleBackgroundFailure = <R>(
+  cause: unknown,
+  interaction: Interaction,
+  onBackgroundError: Option.Option<
+    (cause: unknown, interaction: Interaction) => Effect.Effect<void, never, R>
+  >,
+): Effect.Effect<void, never, R> =>
+  Option.match(onBackgroundError, {
+    onNone: () =>
+      logBackgroundWarning("Interaction background followup failed", cause, interaction),
+    onSome: (handler) => handler(cause, interaction),
+  }).pipe(
+    Effect.catchDefect((defect) =>
+      logBackgroundWarning(
+        "Interaction background error handler threw defect",
+        defect,
+        interaction,
+      ),
+    ),
+  );
+
+const wrapBackgroundFollowup = <E, R>(
+  followup: Effect.Effect<void, E, R>,
+  interaction: Interaction,
+  onBackgroundError: Option.Option<
+    (cause: unknown, interaction: Interaction) => Effect.Effect<void, never, R>
+  >,
+): Effect.Effect<void, never, R> =>
+  followup.pipe(
+    Effect.catch((error) => handleBackgroundFailure(error, interaction, onBackgroundError)),
+    Effect.catchDefect((defect) => handleBackgroundFailure(defect, interaction, onBackgroundError)),
+  );
+
+const scheduleFollowup = <R>(
+  followup: Effect.Effect<void, never, R>,
+  waitUntil: Option.Option<(promise: Promise<unknown>) => void>,
+): Effect.Effect<void, never, R> =>
+  Option.match(waitUntil, {
+    onNone: () => Effect.asVoid(Effect.forkDetach(followup)),
+    onSome: (schedule) =>
+      Effect.context<R>().pipe(
+        Effect.flatMap((ctx) =>
+          Effect.sync(() => {
+            schedule(Effect.runPromiseWith(ctx)(followup));
+          }),
+        ),
+      ),
+  });
+
 const dispatchToResponse = <E, R>(
   interaction: Interaction,
   router: Option.Option<InteractionDispatcher<E, R>>,
+  waitUntil: Option.Option<(promise: Promise<unknown>) => void>,
+  onBackgroundError: Option.Option<
+    (cause: unknown, interaction: Interaction) => Effect.Effect<void, never, R>
+  >,
 ): Effect.Effect<Response, never, R> =>
   dispatchInteraction(interaction, router).pipe(
-    Effect.flatMap(encodeResponseBodyJson),
-    Effect.map((body) => jsonResponse(body, 200)),
+    Effect.flatMap(({ body, followup }) =>
+      encodeResponseBodyJson(body).pipe(
+        Effect.flatMap((encodedBody) =>
+          Option.match(followup, {
+            onNone: () => Effect.void,
+            onSome: (effect) =>
+              scheduleFollowup(
+                wrapBackgroundFollowup(effect, interaction, onBackgroundError),
+                waitUntil,
+              ),
+          }).pipe(Effect.as(jsonResponse(encodedBody, 200))),
+        ),
+      ),
+    ),
     Effect.catch((error) => {
       if (error instanceof InteractionNotFoundError) {
         return Effect.succeed(jsonErrorResponse("Interaction not found", 404));
@@ -173,11 +291,14 @@ export const createInteractionHttpHandler = <E = never, R = never>(
   options: InteractionHttpHandlerOptions<E, R>,
 ): InteractionHttpHandler<never, R> => {
   const router = Option.fromUndefinedOr(options.router);
+  const onBackgroundError = Option.fromUndefinedOr(options.onBackgroundError);
 
-  return (request) => {
+  return (request, executionCtx) => {
     if (request.method.toUpperCase() !== "POST") {
       return Effect.succeed(jsonErrorResponse("Method Not Allowed", 405, true));
     }
+
+    const waitUntil = resolveWaitUntil(executionCtx, options.waitUntil);
 
     return verifyAndDecodeRequest(options.publicKey, request).pipe(
       Effect.matchEffect({
@@ -191,7 +312,8 @@ export const createInteractionHttpHandler = <E = never, R = never>(
               }),
             ),
           ),
-        onSuccess: (interaction) => dispatchToResponse(interaction, router),
+        onSuccess: (interaction) =>
+          dispatchToResponse(interaction, router, waitUntil, onBackgroundError),
       }),
       Effect.catchDefect(() => Effect.succeed(jsonErrorResponse("Internal Server Error", 500))),
     );
@@ -209,8 +331,8 @@ const adaptRunner =
     handler: InteractionHttpHandler<E, R>,
     runExit: (effect: Effect.Effect<Response, E, R>) => Promise<Exit.Exit<Response, E2>>,
   ): WebFetchHandler =>
-  (request) =>
-    runExit(Effect.suspend(() => handler(request))).then(exitToResponse);
+  (request, executionCtx) =>
+    runExit(Effect.suspend(() => handler(request, executionCtx))).then(exitToResponse);
 
 type WebFetchRuntime<R, LE> =
   | Layer.Layer<R, LE, never>

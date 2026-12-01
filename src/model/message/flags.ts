@@ -31,3 +31,6 @@ export type MessageBitSet = InstanceType<typeof MessageBitSet>;
 export const MessageFlags = message.fromNumber;
 
 export type MessageFlags = typeof MessageFlags.Type;
+
+export const makeMessageFlags = (...flags: ReadonlyArray<MessageFlag>): MessageBitSet =>
+  MessageBitSet.of(...flags);

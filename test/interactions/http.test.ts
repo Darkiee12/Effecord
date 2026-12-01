@@ -1,8 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import { Context, Data, Effect, Layer, ManagedRuntime, Option, Predicate, Redacted } from "effect";
+import {
+  Context,
+  Data,
+  Deferred,
+  Effect,
+  Layer,
+  ManagedRuntime,
+  Option,
+  Predicate,
+  Redacted,
+} from "effect";
 
+import { InteractionResponse } from "#interactions/response";
 import { Autocomplete, Command, Component, InteractionRouter, Modal } from "#interactions/router";
-import { createInteractionHttpHandler, toWebFetchHandler } from "#interactions/http";
+import {
+  createInteractionHttpHandler,
+  type InteractionDispatcher,
+  toWebFetchHandler,
+  type WebFetchExecutionContext,
+} from "#interactions/http";
 import { InteractionCallbackType } from "#model/interaction";
 
 const toHex = (bytes: Uint8Array): string =>
@@ -775,5 +791,211 @@ describe("HTTP interactions endpoint adapter", () => {
 
     expect(throwingHandlerRes.status).toBe(500);
     expect(await throwingHandlerRes.text()).not.toContain("sync-handler-defect-secret");
+  });
+
+  test("schedules deferred followups via waitUntil (options and executionCtx) and routes background errors", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+    const events: Array<string> = [];
+    const backgroundErrors: Array<{ readonly tag: string; readonly interactionId: string }> = [];
+
+    class BackgroundTag extends Data.TaggedError("BackgroundTag")<{ readonly reason: string }> {}
+
+    let releaseFollowup: (() => void) | undefined;
+
+    const gate = new Promise<void>((resolve) => {
+      releaseFollowup = resolve;
+    });
+
+    const router = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "slow-ok", description: "Slow success" },
+          handler: (ctx) =>
+            Effect.succeed(
+              InteractionResponse.deferAnd(
+                Effect.gen(function* () {
+                  const service = yield* GreetingService;
+                  yield* Effect.promise(() => gate);
+                  events.push(`${service.prefix}:${ctx.user.username}`);
+                }),
+                { ephemeral: true },
+              ),
+            ),
+        }),
+        Command.guild({
+          definition: { name: "slow-fail", description: "Slow typed failure" },
+          handler: () =>
+            Effect.succeed(
+              InteractionResponse.deferAnd(
+                Effect.flatMap(GreetingService, (service) =>
+                  Effect.fail(new BackgroundTag({ reason: `${service.prefix}-failed` })),
+                ),
+              ),
+            ),
+        }),
+        Command.guild({
+          definition: { name: "slow-die", description: "Slow defect" },
+          handler: () =>
+            Effect.succeed(
+              InteractionResponse.deferAnd(Effect.die(new Error("background-defect"))),
+            ),
+        }),
+      ],
+    });
+
+    const optionsPromises: Array<Promise<unknown>> = [];
+    const ctxPromises: Array<Promise<unknown>> = [];
+
+    const handler = createInteractionHttpHandler({
+      publicKey,
+      router,
+      waitUntil: (promise) => {
+        optionsPromises.push(promise);
+      },
+      onBackgroundError: (cause, interaction) =>
+        Effect.flatMap(GreetingService, (service) =>
+          Effect.sync(() => {
+            const tag =
+              cause instanceof BackgroundTag
+                ? `${service.prefix}:${cause._tag}:${cause.reason}`
+                : cause instanceof Error
+                  ? `${service.prefix}:Error:${cause.message}`
+                  : `${service.prefix}:other`;
+
+            backgroundErrors.push({ tag, interactionId: String(interaction.id) });
+          }),
+        ),
+    });
+
+    const fetchHandler = toWebFetchHandler(
+      handler,
+      Layer.succeed(GreetingService, { prefix: "Worker" }),
+    );
+
+    const executionCtx: WebFetchExecutionContext = {
+      waitUntil: (promise) => {
+        ctxPromises.push(promise);
+      },
+    };
+
+    const okResponse = await fetchHandler(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("slow-ok"))),
+    );
+
+    expect(okResponse.status).toBe(200);
+    expect(await okResponse.json()).toEqual({
+      type: InteractionCallbackType.enums.DeferredChannelMessageWithSource,
+      data: { flags: 1 << 6 },
+    });
+    expect(events).toEqual([]);
+    expect(optionsPromises).toHaveLength(1);
+    expect(ctxPromises).toHaveLength(0);
+
+    if (releaseFollowup === undefined) {
+      throw new Error("Expected releaseFollowup callback");
+    }
+
+    releaseFollowup();
+    await Promise.all(optionsPromises);
+    expect(events).toEqual(["Worker:mason"]);
+
+    const failResponse = await fetchHandler(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("slow-fail"))),
+      executionCtx,
+    );
+
+    expect(failResponse.status).toBe(200);
+    expect(await failResponse.json()).toEqual({
+      type: InteractionCallbackType.enums.DeferredChannelMessageWithSource,
+    });
+    expect(optionsPromises).toHaveLength(1);
+    expect(ctxPromises).toHaveLength(1);
+
+    const defectResponse = await fetchHandler(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("slow-die"))),
+      executionCtx,
+    );
+
+    expect(defectResponse.status).toBe(200);
+    expect(ctxPromises).toHaveLength(2);
+
+    await Promise.all(ctxPromises);
+
+    expect(backgroundErrors).toEqual([
+      {
+        tag: "Worker:BackgroundTag:Worker-failed",
+        interactionId: "900000000000000002",
+      },
+      {
+        tag: "Worker:Error:background-defect",
+        interactionId: "900000000000000002",
+      },
+    ]);
+  });
+
+  test("forks detached followup when no waitUntil is provided and supports dispatch-only dispatchers", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+
+    const router = InteractionRouter.make({
+      components: [
+        Component.button("bg-btn", (ctx) =>
+          Effect.succeed(
+            InteractionResponse.deferUpdateAnd(
+              Effect.gen(function* () {
+                const service = yield* GreetingService;
+                const done = yield* DeferredRef;
+                yield* Deferred.succeed(done, `${service.prefix}:${ctx.data.customId}`);
+              }),
+            ),
+          ),
+        ),
+      ],
+    });
+
+    class DeferredRef extends Context.Service<DeferredRef, Deferred.Deferred<string>>()(
+      "test/http/DeferredRef",
+    ) {}
+
+    const doneDeferred = Deferred.makeUnsafe<string>();
+    const handler = createInteractionHttpHandler({ publicKey, router });
+
+    const fetchHandler = toWebFetchHandler(
+      handler,
+      Layer.mergeAll(
+        Layer.succeed(GreetingService, { prefix: "Detached" }),
+        Layer.succeed(DeferredRef, doneDeferred),
+      ),
+    );
+
+    const response = await fetchHandler(
+      await makeSignedRequest(privateKey, JSON.stringify(buttonWire("bg-btn"))),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      type: InteractionCallbackType.enums.DeferredUpdateMessage,
+    });
+
+    const completed = await Effect.runPromise(Deferred.await(doneDeferred));
+    expect(completed).toBe("Detached:bg-btn");
+
+    const dispatchOnly: InteractionDispatcher = {
+      dispatch: () => Effect.succeed(InteractionResponse.reply("dispatch-only")),
+    };
+
+    const legacyHandler = createInteractionHttpHandler({
+      publicKey,
+      router: dispatchOnly,
+    });
+
+    const legacyResponse = await Effect.runPromise(
+      legacyHandler(await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("any")))),
+    );
+
+    expect(legacyResponse.status).toBe(200);
+    expect(await legacyResponse.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "dispatch-only" },
+    });
   });
 });
