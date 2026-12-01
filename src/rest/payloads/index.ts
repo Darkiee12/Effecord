@@ -53,6 +53,8 @@ export {
   EditGuildEmojiBody,
 } from "./emojis";
 
+export { ListSubscriptionsQuery } from "./entitlements";
+
 export { GatewayBotInfo, GatewayInfo } from "./gateway";
 
 export {
@@ -60,11 +62,14 @@ export {
   BeginGuildPruneResponse,
   CreateGuildBody,
   CreateGuildChannelBody,
+  CreateGuildFromTemplateBody,
+  CreateGuildTemplateBody,
   EditChannelPositionEntry,
   EditChannelPositionsBody,
   EditCurrentVoiceStateBody,
   EditGuildBody,
   EditGuildOnboardingBody,
+  EditGuildTemplateBody,
   EditGuildWidgetBody,
   EditIncidentActionsBody,
   EditUserVoiceStateBody,
@@ -131,6 +136,7 @@ export {
   ListEntitlementsQuery,
   SendSoundboardSoundBody,
   TestEntitlementOwnerType,
+  UpdateApplicationRoleConnectionMetadataBody,
 } from "./platform";
 
 export {

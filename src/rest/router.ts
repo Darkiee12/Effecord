@@ -4,7 +4,7 @@ import { ApplicationId } from "@/model/application";
 import { AutoModerationRuleId } from "@/model/automod";
 import { ChannelId } from "@/model/channel/id";
 import { EmojiId } from "@/model/emoji";
-import { EntitlementId } from "@/model/entitlement";
+import { EntitlementId, SubscriptionId } from "@/model/entitlement";
 import { GuildId, IntegrationId, SoundboardSoundId } from "@/model/guild";
 import { CommandId, InteractionId } from "@/model/interaction";
 import { InviteCode } from "@/model/invite";
@@ -12,7 +12,7 @@ import { MessageId } from "@/model/message/id";
 import { RoleId } from "@/model/role/id";
 import { ScheduledEventId } from "@/model/scheduled-event";
 import { StickerId, StickerPackId } from "@/model/sticker";
-import { UserId } from "@/model/user/user";
+import { SkuId, UserId } from "@/model/user/user";
 import { WebhookId } from "@/model/webhook";
 import {
   InteractionToken,
@@ -24,6 +24,8 @@ import {
 import { RateLimit, Route } from "./types";
 
 const NonEmptyInviteCode = InviteCode.check(Schema.isMinLength(1));
+
+const NonEmptyTemplateCode = Schema.String.check(Schema.isMinLength(1));
 
 export const Routes = {
   Gateway: Route.named("Gateway", {
@@ -272,6 +274,24 @@ export const Routes = {
   GuildVoiceStateUser: Route.named("GuildVoiceStateUser", {
     params: Schema.Struct({ guildId: GuildId, userId: UserId }),
     path: "/guilds/{guildId}/voice-states/{userId}",
+    rateLimit: RateLimit.major("guildId"),
+  }),
+
+  Template: Route.named("Template", {
+    params: Schema.Struct({ code: NonEmptyTemplateCode }),
+    path: "/guilds/templates/{code}",
+    rateLimit: RateLimit.path(),
+  }),
+
+  GuildTemplates: Route.named("GuildTemplates", {
+    params: Schema.Struct({ guildId: GuildId }),
+    path: "/guilds/{guildId}/templates",
+    rateLimit: RateLimit.major("guildId"),
+  }),
+
+  GuildTemplate: Route.named("GuildTemplate", {
+    params: Schema.Struct({ guildId: GuildId, code: NonEmptyTemplateCode }),
+    path: "/guilds/{guildId}/templates/{code}",
     rateLimit: RateLimit.major("guildId"),
   }),
 
@@ -663,6 +683,24 @@ export const Routes = {
   ApplicationEntitlementConsume: Route.named("ApplicationEntitlementConsume", {
     params: Schema.Struct({ applicationId: ApplicationId, entitlementId: EntitlementId }),
     path: "/applications/{applicationId}/entitlements/{entitlementId}/consume",
+    rateLimit: RateLimit.major("applicationId"),
+  }),
+
+  SkuSubscriptions: Route.named("SkuSubscriptions", {
+    params: Schema.Struct({ skuId: SkuId }),
+    path: "/skus/{skuId}/subscriptions",
+    rateLimit: RateLimit.major("skuId"),
+  }),
+
+  SkuSubscription: Route.named("SkuSubscription", {
+    params: Schema.Struct({ skuId: SkuId, subscriptionId: SubscriptionId }),
+    path: "/skus/{skuId}/subscriptions/{subscriptionId}",
+    rateLimit: RateLimit.major("skuId"),
+  }),
+
+  ApplicationRoleConnectionMetadata: Route.named("ApplicationRoleConnectionMetadata", {
+    params: Schema.Struct({ applicationId: ApplicationId }),
+    path: "/applications/{applicationId}/role-connections/metadata",
     rateLimit: RateLimit.major("applicationId"),
   }),
 

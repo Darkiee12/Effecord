@@ -1,11 +1,11 @@
 import { Effect, Match, Option, Schema } from "effect";
 
-import { Application } from "@/model/application";
+import { Application, ApplicationRoleConnectionMetadata } from "@/model/application";
 import { AuditLog } from "@/model/audit-log";
 import { AutoModerationRule } from "@/model/automod";
 import { Channel, ThreadMember } from "@/model/channel";
 import { Emoji } from "@/model/emoji";
-import { Entitlement, Sku } from "@/model/entitlement";
+import { Entitlement, Sku, Subscription } from "@/model/entitlement";
 import {
   BulkBanResponse,
   Guild,
@@ -14,6 +14,7 @@ import {
   GuildMember,
   GuildOnboarding,
   GuildPreview,
+  GuildTemplate,
   GuildWidgetSettings,
   IncidentsData,
   SoundboardSound,
@@ -32,7 +33,7 @@ import { GuildScheduledEvent } from "@/model/scheduled-event";
 import { StageInstance } from "@/model/stage";
 import { Sticker, StickerPack } from "@/model/sticker";
 import { User } from "@/model/user";
-import { VoiceRegion } from "@/model/voice";
+import { VoiceRegion, VoiceState } from "@/model/voice";
 import { Webhook } from "@/model/webhook";
 import { Endpoint } from "./endpoint";
 import { Multipart, UploadFile } from "./multipart";
@@ -55,7 +56,9 @@ import {
   CreateGuildBody,
   CreateGuildChannelBody,
   CreateGuildEmojiBody,
+  CreateGuildFromTemplateBody,
   CreateGuildRoleBody,
+  CreateGuildTemplateBody,
   CreateInteractionResponseBody,
   CreateInteractionResponseMultipartBody,
   CreateInteractionResponseQuery,
@@ -85,6 +88,7 @@ import {
   EditGuildOnboardingBody,
   EditGuildRoleBody,
   EditGuildStickerBody,
+  EditGuildTemplateBody,
   EditGuildWidgetBody,
   EditIncidentActionsBody,
   EditMessageBody,
@@ -133,6 +137,7 @@ import {
   ListReactionsQuery,
   ListScheduledEventsQuery,
   ListScheduledEventUsersQuery,
+  ListSubscriptionsQuery,
   ListThreadMembersQuery,
   PollVotersResponse,
   SearchGuildMembersQuery,
@@ -143,11 +148,13 @@ import {
   StartThreadFromMessageBody,
   StickerFormData,
   StickerPackListResponse,
+  UpdateApplicationRoleConnectionMetadataBody,
   WebhookMessageQuery,
 } from "./payloads";
 import { Routes } from "./router";
 
 const ApplicationCommandList = Schema.Array(ApplicationCommand);
+const ApplicationRoleConnectionMetadataList = Schema.Array(ApplicationRoleConnectionMetadata);
 const AutoModerationRuleList = Schema.Array(AutoModerationRule);
 const ChannelList = Schema.Array(Channel);
 const CurrentUserGuildList = Schema.Array(CurrentUserGuild);
@@ -159,12 +166,14 @@ const GuildIntegrationList = Schema.Array(GuildIntegration);
 const GuildMemberList = Schema.Array(GuildMember);
 const GuildScheduledEventList = Schema.Array(GuildScheduledEvent);
 const GuildScheduledEventUserList = Schema.Array(GuildScheduledEventUser);
+const GuildTemplateList = Schema.Array(GuildTemplate);
 const InviteList = Schema.Array(Invite);
 const MessageList = Schema.Array(Message);
 const RoleList = Schema.Array(Role);
 const SkuList = Schema.Array(Sku);
 const SoundboardSoundList = Schema.Array(SoundboardSound);
 const StickerList = Schema.Array(Sticker);
+const SubscriptionList = Schema.Array(Subscription);
 const ThreadMemberList = Schema.Array(ThreadMember);
 const UserList = Schema.Array(User);
 const VoiceRegionList = Schema.Array(VoiceRegion);
@@ -516,12 +525,47 @@ export const Endpoints = {
 
     listWebhooks: Endpoint.get(Routes.GuildWebhooks).pipe(Endpoint.withResponse(WebhookList)),
 
+    getCurrentVoiceState: Endpoint.get(Routes.GuildVoiceStateMe).pipe(
+      Endpoint.withResponse(VoiceState),
+    ),
+
     editCurrentVoiceState: Endpoint.patch(Routes.GuildVoiceStateMe).pipe(
       Endpoint.withBody(EditCurrentVoiceStateBody),
     ),
 
+    getUserVoiceState: Endpoint.get(Routes.GuildVoiceStateUser).pipe(
+      Endpoint.withResponse(VoiceState),
+    ),
+
     editUserVoiceState: Endpoint.patch(Routes.GuildVoiceStateUser).pipe(
       Endpoint.withBody(EditUserVoiceStateBody),
+    ),
+
+    getTemplate: Endpoint.get(Routes.Template).pipe(Endpoint.withResponse(GuildTemplate)),
+
+    createFromTemplate: Endpoint.post(Routes.Template).pipe(
+      Endpoint.withBody(CreateGuildFromTemplateBody),
+      Endpoint.withResponse(Guild),
+    ),
+
+    listTemplates: Endpoint.get(Routes.GuildTemplates).pipe(
+      Endpoint.withResponse(GuildTemplateList),
+    ),
+
+    createTemplate: Endpoint.post(Routes.GuildTemplates).pipe(
+      Endpoint.withBody(CreateGuildTemplateBody),
+      Endpoint.withResponse(GuildTemplate),
+    ),
+
+    syncTemplate: Endpoint.put(Routes.GuildTemplate).pipe(Endpoint.withResponse(GuildTemplate)),
+
+    editTemplate: Endpoint.patch(Routes.GuildTemplate).pipe(
+      Endpoint.withBody(EditGuildTemplateBody),
+      Endpoint.withResponse(GuildTemplate),
+    ),
+
+    deleteTemplate: Endpoint.delete(Routes.GuildTemplate).pipe(
+      Endpoint.withResponse(GuildTemplate),
     ),
   },
 
@@ -1031,6 +1075,13 @@ export const Endpoints = {
     ),
 
     deleteTest: Endpoint.delete(Routes.ApplicationEntitlement),
+
+    listSubscriptions: Endpoint.get(Routes.SkuSubscriptions).pipe(
+      Endpoint.withQuery(ListSubscriptionsQuery),
+      Endpoint.withResponse(SubscriptionList),
+    ),
+
+    getSubscription: Endpoint.get(Routes.SkuSubscription).pipe(Endpoint.withResponse(Subscription)),
   },
 
   application: {
@@ -1049,6 +1100,15 @@ export const Endpoints = {
 
     getCurrentAuthorization: Endpoint.getStatic(Routes.OAuth2CurrentAuthorization).pipe(
       Endpoint.withResponse(CurrentAuthorizationInfo),
+    ),
+
+    getRoleConnectionMetadata: Endpoint.get(Routes.ApplicationRoleConnectionMetadata).pipe(
+      Endpoint.withResponse(ApplicationRoleConnectionMetadataList),
+    ),
+
+    updateRoleConnectionMetadata: Endpoint.put(Routes.ApplicationRoleConnectionMetadata).pipe(
+      Endpoint.withBody(UpdateApplicationRoleConnectionMetadataBody),
+      Endpoint.withResponse(ApplicationRoleConnectionMetadataList),
     ),
   },
 

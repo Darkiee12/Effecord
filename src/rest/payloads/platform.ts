@@ -5,6 +5,7 @@ import {
   ApplicationFlags,
   ApplicationId,
   ApplicationIntegrationTypeConfig,
+  ApplicationRoleConnectionMetadata,
   InstallParams,
 } from "@/model/application";
 import { ChannelId } from "@/model/channel";
@@ -274,3 +275,14 @@ export const CurrentAuthorizationInfo = Schema.Struct({
 });
 
 export type CurrentAuthorizationInfo = typeof CurrentAuthorizationInfo.Type;
+
+/**
+ * JSON request body for `PUT /applications/{application.id}/role-connections/metadata`.
+ * Discord allows at most 5 metadata records per application.
+ */
+export const UpdateApplicationRoleConnectionMetadataBody = Schema.Array(
+  ApplicationRoleConnectionMetadata,
+).check(Schema.isMaxLength(5));
+
+export type UpdateApplicationRoleConnectionMetadataBody =
+  typeof UpdateApplicationRoleConnectionMetadataBody.Type;

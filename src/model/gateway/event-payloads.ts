@@ -9,7 +9,7 @@ import {
 } from "@/model/automod";
 import { ChannelId, GatewayChannel, ThreadMember } from "@/model/channel";
 import { Emoji, EmojiPartial } from "@/model/emoji";
-import { Entitlement, EntitlementId } from "@/model/entitlement";
+import { Entitlement, Subscription, SubscriptionId, SubscriptionStatus } from "@/model/entitlement";
 import {
   GatewayGuildMember,
   GuildId,
@@ -26,10 +26,9 @@ import { GatewayPresenceSnapshot } from "@/model/presence";
 import { redactedFromValue } from "@/model/redacted";
 import { RoleId } from "@/model/role";
 import { GuildScheduledEvent, ScheduledEventId } from "@/model/scheduled-event";
-import * as Snowflake from "@/model/snowflake";
 import { StageInstance } from "@/model/stage";
 import { Sticker } from "@/model/sticker";
-import { SkuId, User, UserId } from "@/model/user";
+import { User, UserId } from "@/model/user";
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
@@ -569,45 +568,7 @@ export const EntitlementDelete = Entitlement;
 
 export type EntitlementDelete = typeof EntitlementDelete.Type;
 
-export const SubscriptionId = Snowflake.fromString.pipe(Schema.brand("SubscriptionId"));
-
-export type SubscriptionId = typeof SubscriptionId.Type;
-
-export const SubscriptionStatus = Schema.Enum({
-  Active: 0,
-  Inactive: 1,
-  Ending: 2,
-});
-
-export type SubscriptionStatus = typeof SubscriptionStatus.Type;
-
-/**
- * Recurring premium app subscription resource delivered on `SUBSCRIPTION_*` Gateway events.
- */
-export const Subscription = Schema.Struct({
-  id: SubscriptionId,
-  userId: UserId,
-  skuIds: Schema.Array(SkuId),
-  entitlementIds: Schema.Array(EntitlementId),
-  renewalSkuIds: Schema.NullOr(Schema.Array(SkuId)),
-  currentPeriodStart: Schema.DateTimeUtcFromString,
-  currentPeriodEnd: Schema.DateTimeUtcFromString,
-  status: SubscriptionStatus,
-  canceledAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-  country: Schema.optionalKey(Schema.NullOr(Schema.String)),
-}).pipe(
-  Schema.encodeKeys({
-    userId: "user_id",
-    skuIds: "sku_ids",
-    entitlementIds: "entitlement_ids",
-    renewalSkuIds: "renewal_sku_ids",
-    currentPeriodStart: "current_period_start",
-    currentPeriodEnd: "current_period_end",
-    canceledAt: "canceled_at",
-  }),
-);
-
-export type Subscription = typeof Subscription.Type;
+export { Subscription, SubscriptionId, SubscriptionStatus };
 
 export const SubscriptionCreate = Subscription;
 

@@ -399,3 +399,33 @@ export const EditUserVoiceStateBody = Schema.Struct({
 );
 
 export type EditUserVoiceStateBody = typeof EditUserVoiceStateBody.Type;
+
+/**
+ * JSON request body for `POST /guilds/templates/{template.code}`.
+ */
+export const CreateGuildFromTemplateBody = Schema.Struct({
+  name: Schema.String.check(Schema.isBetweenLength(2, 100)),
+  icon: Schema.optionalKey(DataUri),
+});
+
+export type CreateGuildFromTemplateBody = typeof CreateGuildFromTemplateBody.Type;
+
+/**
+ * JSON request body for `POST /guilds/{guild.id}/templates`.
+ */
+export const CreateGuildTemplateBody = Schema.Struct({
+  name: Schema.String.check(Schema.isBetweenLength(1, 100)),
+  description: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isMaxLength(120)))),
+});
+
+export type CreateGuildTemplateBody = typeof CreateGuildTemplateBody.Type;
+
+/**
+ * JSON request body for `PATCH /guilds/{guild.id}/templates/{template.code}`.
+ */
+export const EditGuildTemplateBody = Schema.Struct({
+  name: Schema.optionalKey(Schema.String.check(Schema.isBetweenLength(1, 100))),
+  description: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isMaxLength(120)))),
+});
+
+export type EditGuildTemplateBody = typeof EditGuildTemplateBody.Type;
