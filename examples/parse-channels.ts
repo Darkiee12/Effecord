@@ -1,17 +1,22 @@
-import { Match, Schema } from "effect";
+import { Console, Effect, Match, Option, Schema } from "effect";
 import { Channel } from "@/model/channel";
 
-const token = Bun.env.DISCORD_TOKEN;
-const guildId = Bun.env.TEST_GUILD;
+const token = Option.fromUndefinedOr(Bun.env.DISCORD_TOKEN).pipe(
+  Option.filter((value) => value.length > 0),
+);
 
-if (!token || !guildId) {
+const guildId = Option.fromUndefinedOr(Bun.env.TEST_GUILD).pipe(
+  Option.filter((value) => value.length > 0),
+);
+
+if (Option.isNone(token) || Option.isNone(guildId)) {
   throw new Error("Missing DISCORD_TOKEN or TEST_GUILD_ID");
 }
 
 // Fetch real channels from your Discord server.
-const response = await fetch(`https://discord.com/api/v10/guilds/${guildId}/channels`, {
+const response = await fetch(`https://discord.com/api/v10/guilds/${guildId.value}/channels`, {
   headers: {
-    Authorization: `Bot ${token}`,
+    Authorization: `Bot ${token.value}`,
   },
 });
 
@@ -22,60 +27,64 @@ if (!response.ok) {
 // Untrusted JSON → validated Effect models.
 const channels = Schema.decodeUnknownSync(Schema.Array(Channel))(await response.json());
 
-console.log(`\nSuccessfully parsed ${channels.length} channels\n`);
+const program = Effect.gen(function* () {
+  yield* Console.log(`\nSuccessfully parsed ${channels.length} channels\n`);
 
-for (const channel of channels) {
-  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log("Type:", channel._tag);
-  console.log("ID:", channel.id);
-  console.log("Discord type:", channel.type);
+  for (const channel of channels) {
+    yield* Console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+    yield* Console.log("Type:", channel._tag);
+    yield* Console.log("ID:", channel.id);
+    yield* Console.log("Discord type:", channel.type);
 
-  Match.value(channel).pipe(
-    Match.tag("GuildText", "GuildAnnouncement", (textChannel) => {
-      console.log("Name:", textChannel.name);
-      console.log("Topic:", textChannel.topic);
-      console.log("Last message:", textChannel.lastMessageId);
+    yield* Match.value(channel).pipe(
+      Match.tag("GuildText", "GuildAnnouncement", (textChannel) =>
+        Effect.gen(function* () {
+          yield* Console.log("Name:", textChannel.name);
+          yield* Console.log("Topic:", textChannel.topic);
+          yield* Console.log("Last message:", textChannel.lastMessageId);
 
-      if (textChannel.permissionOverwrites) {
-        console.log("Permission overwrites:");
+          if (textChannel.permissionOverwrites) {
+            yield* Console.log("Permission overwrites:");
 
-        for (const overwrite of textChannel.permissionOverwrites) {
-          console.log("  Target:", overwrite.id);
-          console.log("  Allow:", overwrite.allow.toArray());
-          console.log("  Deny:", overwrite.deny.toArray());
-        }
-      }
-    }),
-    Match.tag("GuildVoice", "GuildStage", (voiceChannel) => {
-      console.log("Name:", voiceChannel.name);
-      console.log("Bitrate:", voiceChannel.bitrate);
-      console.log("User limit:", voiceChannel.userLimit);
-    }),
-    Match.tag("GuildForum", "GuildMedia", (forumChannel) => {
-      console.log("Name:", forumChannel.name);
-      console.log("Available tags:", forumChannel.availableTags);
-      console.log("Default layout:", forumChannel.defaultForumLayout);
-    }),
-    Match.tag("GuildCategory", (category) => {
-      console.log("Category:", category.name);
-    }),
-    Match.tag("Unknown", () => {
-      console.log("Unknown Discord channel type");
-    }),
-    Match.orElse((other) => {
-      console.log("Recognized channel:", other._tag);
-    }),
-  );
+            for (const overwrite of textChannel.permissionOverwrites) {
+              yield* Console.log("  Target:", overwrite.id);
+              yield* Console.log("  Allow:", overwrite.allow.toArray());
+              yield* Console.log("  Deny:", overwrite.deny.toArray());
+            }
+          }
+        }),
+      ),
+      Match.tag("GuildVoice", "GuildStage", (voiceChannel) =>
+        Effect.gen(function* () {
+          yield* Console.log("Name:", voiceChannel.name);
+          yield* Console.log("Bitrate:", voiceChannel.bitrate);
+          yield* Console.log("User limit:", voiceChannel.userLimit);
+        }),
+      ),
+      Match.tag("GuildForum", "GuildMedia", (forumChannel) =>
+        Effect.gen(function* () {
+          yield* Console.log("Name:", forumChannel.name);
+          yield* Console.log("Available tags:", forumChannel.availableTags);
+          yield* Console.log("Default layout:", forumChannel.defaultForumLayout);
+        }),
+      ),
+      Match.tag("GuildCategory", (category) => Console.log("Category:", category.name)),
+      Match.tag("Unknown", () => Console.log("Unknown Discord channel type")),
+      Match.orElse((other) => Console.log("Recognized channel:", other._tag)),
+    );
 
-  // Uses your actual BitSet class.
-  if (channel.flags) {
-    console.log("Flags:", channel.flags.toArray());
+    // Uses your actual BitSet class.
+    if (channel.flags) {
+      yield* Console.log("Flags:", channel.flags.toArray());
+    }
+
+    // Demonstrate encoding back to Discord's wire format.
+    const encoded = yield* Schema.encodeEffect(Channel)(channel);
+
+    yield* Console.log("Encoded type:", encoded.type);
   }
 
-  // Demonstrate encoding back to Discord's wire format.
-  const encoded = Schema.encodeSync(Channel)(channel);
+  yield* Console.log("\nAll channels parsed successfully!");
+});
 
-  console.log("Encoded type:", encoded.type);
-}
-
-console.log("\nAll channels parsed successfully!");
+await Effect.runPromise(program);

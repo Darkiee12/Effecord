@@ -1,12 +1,8 @@
-import { HashMap } from "effect";
-import * as BitSet from "@/util/bitset";
+import { HashMap, Schema } from "effect";
 
-import { Schema } from "effect";
 import { ApplicationId } from "@/model/application/application";
-// SkuId lives in the user module for now (collectibles/avatar decorations);
-// reused here via import, never redefined.
-// TODO: relocate SkuId to the entitlement/sku module once dependents migrate.
 import { SkuId } from "@/model/user/user";
+import * as BitSet from "@/util/bitset";
 
 // https://docs.discord.com/developers/resources/sku#sku-object-sku-types
 // Only documented values are modeled. SUBSCRIPTION_GROUP (6) is

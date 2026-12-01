@@ -1,5 +1,5 @@
 import { expect, expectTypeOf, test } from "bun:test";
-import { Effect, Predicate, Redacted, Schema } from "effect";
+import { Effect, Formatter, Predicate, Redacted, Schema } from "effect";
 
 import { ChannelId } from "@/model/channel";
 import {
@@ -413,9 +413,16 @@ test("decodes known Gateway entity dispatches", async () => {
     ["INTERACTION_CREATE", commandInteraction, "InteractionCreate"],
   ];
 
-  for (const [name, wire, expected] of eventFixtures) {
-    expect((await Effect.runPromise(decodeGatewayEvent(name, wire)))._tag).toBe(expected);
-  }
+  await Effect.runPromise(
+    Effect.forEach(
+      eventFixtures,
+      ([name, wire, expected]) =>
+        Effect.map(decodeGatewayEvent(name, wire), (event) => {
+          expect(event._tag).toBe(expected);
+        }),
+      { discard: true },
+    ),
+  );
 });
 
 test("decodes newly wired extra dispatches directly into typed GatewayEvent members", async () => {
@@ -504,11 +511,7 @@ test("maps known fields into domain values and distinguishes absent and null pat
   expect(Redacted.isRedacted(readyEvent.data.sessionId)).toBe(true);
   expect(Redacted.value(readyEvent.data.sessionId)).toBe("bot-session");
   expect(redactedString(readyEvent.data.sessionId)).toBe("<redacted:GatewaySessionId>");
-  expect(
-    JSON.stringify(readyEvent.data, (_, value) =>
-      Predicate.isBigInt(value) ? String(value) : value,
-    ),
-  ).not.toContain("bot-session");
+  expect(Formatter.formatJson(readyEvent.data)).not.toContain("bot-session");
   expect(readyEvent.data).toMatchObject({
     resumeGatewayUrl: new URL("wss://gateway.discord.gg"),
     guilds: [{ id: 3n, unavailable: true }],
@@ -588,33 +591,43 @@ test("decodes INTERACTION_CREATE into the typed Interaction union", async () => 
   expect(Redacted.isRedacted(event.data.token)).toBe(true);
   expect(Redacted.value(event.data.token)).toBe("interaction-test");
   expect(redactedString(event.data.token)).toBe("<redacted:InteractionToken>");
-  expect(
-    JSON.stringify(event.data, (_, value) => (Predicate.isBigInt(value) ? String(value) : value)),
-  ).not.toContain("interaction-test");
+  expect(Formatter.formatJson(event.data)).not.toContain("interaction-test");
   expect(event.data.data.name).toBe("ping");
 });
 
 test("preserves unknown dispatch data and treats malformed known dispatches as decode errors", async () => {
   const data = { nested: { raw_field: 7 }, unknown_null: null };
 
-  for (const eventName of ["SOME_FUTURE_EVENT", "toString"]) {
-    const event = await Effect.runPromise(decodeGatewayEvent(eventName, data));
-    expect(event).toEqual(UnknownEvent({ eventName, data }));
-    expect(event.data).toBe(data);
-  }
+  await Effect.runPromise(
+    Effect.forEach(
+      ["SOME_FUTURE_EVENT", "toString"],
+      (eventName) =>
+        Effect.map(decodeGatewayEvent(eventName, data), (event) => {
+          expect(event).toEqual(UnknownEvent({ eventName, data }));
+          expect(event.data).toBe(data);
+        }),
+      { discard: true },
+    ),
+  );
 
-  for (const [eventName, malformed] of [
-    ["READY", { ...ready, resume_gateway_url: "http://gateway.discord.gg" }],
-    ["MESSAGE_UPDATE", { id: "5", channel_id: "2", content: 42 }],
-    ["GUILD_MEMBER_UPDATE", { guild_id: "3", user }],
-    ["CHANNEL_CREATE", { ...channel, topic: 42 }],
-    ["INTERACTION_CREATE", { id: "9", type: 2 }],
-    ["VOICE_SERVER_UPDATE", { token: "", guild_id: "3", endpoint: null }],
-    ["GUILD_MEMBERS_CHUNK", { guild_id: "3", members: [], chunk_index: 1, chunk_count: 1 }],
-  ] as const) {
-    const error = await Effect.runPromise(Effect.flip(decodeGatewayEvent(eventName, malformed)));
-    expect(error).toBeInstanceOf(GatewayDecodeError);
-    expect(error.eventName).toBe(eventName);
-    expect(error.cause).toBeInstanceOf(Schema.SchemaError);
-  }
+  await Effect.runPromise(
+    Effect.forEach(
+      [
+        ["READY", { ...ready, resume_gateway_url: "http://gateway.discord.gg" }],
+        ["MESSAGE_UPDATE", { id: "5", channel_id: "2", content: 42 }],
+        ["GUILD_MEMBER_UPDATE", { guild_id: "3", user }],
+        ["CHANNEL_CREATE", { ...channel, topic: 42 }],
+        ["INTERACTION_CREATE", { id: "9", type: 2 }],
+        ["VOICE_SERVER_UPDATE", { token: "", guild_id: "3", endpoint: null }],
+        ["GUILD_MEMBERS_CHUNK", { guild_id: "3", members: [], chunk_index: 1, chunk_count: 1 }],
+      ] as const,
+      ([eventName, malformed]) =>
+        Effect.map(Effect.flip(decodeGatewayEvent(eventName, malformed)), (error) => {
+          expect(error).toBeInstanceOf(GatewayDecodeError);
+          expect(error.eventName).toBe(eventName);
+          expect(error.cause).toBeInstanceOf(Schema.SchemaError);
+        }),
+      { discard: true },
+    ),
+  );
 });

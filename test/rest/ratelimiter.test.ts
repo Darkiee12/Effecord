@@ -32,11 +32,13 @@ const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope | TestClock.TestCloc
   Effect.runPromise(Effect.provide(Effect.scoped(program), TestClock.layer()));
 
 test("invalid-request limit configuration fails with a typed error", async () => {
-  for (const limit of [0, 1.5, 10_000, Infinity]) {
-    const error = await run(makeWithInvalidRequestLimit(limit).pipe(Effect.flip));
-    expect(error).toBeInstanceOf(InvalidRequestLimitError);
-    expect(error.limit).toBe(limit);
-  }
+  await Promise.all(
+    [0, 1.5, 10_000, Infinity].map(async (limit) => {
+      const error = await run(makeWithInvalidRequestLimit(limit).pipe(Effect.flip));
+      expect(error).toBeInstanceOf(InvalidRequestLimitError);
+      expect(error.limit).toBe(limit);
+    }),
+  );
 });
 
 test("same bucket waits FIFO and respects remaining count and reset", async () => {

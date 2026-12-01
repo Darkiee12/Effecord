@@ -211,8 +211,6 @@ export const ChannelSelectComponent = Schema.Struct({
   type: Schema.Literal(8),
   id: Schema.optionalKey(Schema.Int),
   customId: Schema.String,
-  // TODO: correlate with KnownChannelType once the channel import surface
-  // allows more than ChannelId/MessageId. Plain ints for now.
   channelTypes: Schema.optionalKey(Schema.Array(Schema.Int)),
   ...entitySelectFields,
 }).pipe(

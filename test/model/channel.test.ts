@@ -109,11 +109,13 @@ describe("channel type safety", () => {
   test("does not reinterpret malformed known channels as unknown", () => {
     const malformed = { id: "1", type: 0, topic: 42 };
 
-    const mismatched = Object.fromEntries([
+    const entries: ReadonlyArray<readonly [string, string | number]> = [
       ["id", "1"],
       ["type", 0],
       ["_tag", "DM"],
-    ]);
+    ];
+
+    const mismatched = Object.fromEntries(entries);
 
     expect(() => Schema.decodeSync(Channel)(malformed)).toThrow();
     expect(() => Schema.decodeUnknownSync(Channel)(mismatched)).toThrow();

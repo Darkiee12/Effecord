@@ -43,6 +43,16 @@ export const GetScheduledEventQuery = Schema.Struct({
 
 export type GetScheduledEventQuery = typeof GetScheduledEventQuery.Type;
 
+const scheduledEventKeys = {
+  channelId: "channel_id",
+  entityMetadata: "entity_metadata",
+  privacyLevel: "privacy_level",
+  scheduledStartTime: "scheduled_start_time",
+  scheduledEndTime: "scheduled_end_time",
+  entityType: "entity_type",
+  recurrenceRule: "recurrence_rule",
+} as const;
+
 /**
  * JSON request body for `POST /guilds/{guild.id}/scheduled-events`.
  */
@@ -57,17 +67,7 @@ export const CreateScheduledEventBody = Schema.Struct({
   entityType: ScheduledEventEntityType,
   image: Schema.optionalKey(DataUri),
   recurrenceRule: Schema.optionalKey(RecurrenceRule),
-}).pipe(
-  Schema.encodeKeys({
-    channelId: "channel_id",
-    entityMetadata: "entity_metadata",
-    privacyLevel: "privacy_level",
-    scheduledStartTime: "scheduled_start_time",
-    scheduledEndTime: "scheduled_end_time",
-    entityType: "entity_type",
-    recurrenceRule: "recurrence_rule",
-  }),
-);
+}).pipe(Schema.encodeKeys(scheduledEventKeys));
 
 export type CreateScheduledEventBody = typeof CreateScheduledEventBody.Type;
 
@@ -86,17 +86,7 @@ export const EditScheduledEventBody = Schema.Struct({
   status: Schema.optionalKey(ScheduledEventStatus),
   image: Schema.optionalKey(Schema.NullOr(DataUri)),
   recurrenceRule: Schema.optionalKey(Schema.NullOr(RecurrenceRule)),
-}).pipe(
-  Schema.encodeKeys({
-    channelId: "channel_id",
-    entityMetadata: "entity_metadata",
-    privacyLevel: "privacy_level",
-    scheduledStartTime: "scheduled_start_time",
-    scheduledEndTime: "scheduled_end_time",
-    entityType: "entity_type",
-    recurrenceRule: "recurrence_rule",
-  }),
-);
+}).pipe(Schema.encodeKeys(scheduledEventKeys));
 
 export type EditScheduledEventBody = typeof EditScheduledEventBody.Type;
 

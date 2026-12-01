@@ -1,5 +1,14 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
-import { DateTime, Effect, Inspectable, Predicate, Record as Rec, Redacted, Schema } from "effect";
+import {
+  DateTime,
+  Effect,
+  Formatter,
+  Inspectable,
+  Predicate,
+  Record as Rec,
+  Redacted,
+  Schema,
+} from "effect";
 import { ChannelId } from "@/model/channel";
 import { GuildId } from "@/model/guild";
 import {
@@ -526,14 +535,20 @@ describe("gateway extra event payloads", () => {
     const keys = Rec.keys(gatewayExtraEventDecoders);
     expect(keys).toHaveLength(50);
 
-    for (const key of keys) {
-      const decoded: Effect.Effect<ExtraKnownEvent, Schema.SchemaError> = gatewayExtraEventDecoders[
-        key
-      ](wirePayloads[key]);
+    await Effect.runPromise(
+      Effect.forEach(
+        keys,
+        (key) => {
+          const decoded: Effect.Effect<ExtraKnownEvent, Schema.SchemaError> =
+            gatewayExtraEventDecoders[key](wirePayloads[key]);
 
-      const event = await Effect.runPromise(decoded);
-      expect(event._tag).toBe(expectedTags[key]);
-    }
+          return Effect.map(decoded, (event) => {
+            expect(event._tag).toBe(expectedTags[key]);
+          });
+        },
+        { discard: true },
+      ),
+    );
 
     const combinedEvents = {
       READY: dispatch("Ready", Ready),
@@ -971,11 +986,7 @@ describe("gateway extra event payloads", () => {
     expect(String(decodedVoice.token)).toBe("<redacted:VoiceServerToken>");
     expect(Inspectable.toStringUnknown(decodedVoice.token)).toBe('"<redacted:VoiceServerToken>"');
     expect(Bun.inspect(decodedVoice)).not.toContain(rawToken);
-    expect(
-      JSON.stringify(decodedVoice, (_, value) =>
-        Predicate.isBigInt(value) ? String(value) : value,
-      ),
-    ).not.toContain(rawToken);
+    expect(Formatter.formatJson(decodedVoice)).not.toContain(rawToken);
     expect(Schema.encodeSync(VoiceServerUpdate)(decodedVoice)).toEqual(voiceServerWire);
     expect(
       Schema.encodeSync(VoiceServerUpdate)({ ...decodedVoice, token: Redacted.make(rawToken) }),

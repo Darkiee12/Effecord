@@ -16,6 +16,16 @@ export interface Request<Name extends string = string> {
   readonly auth: boolean;
 }
 
+const withHttp = <Name extends string>(
+  request: Request<Name>,
+  http: HttpClientRequest.HttpClientRequest,
+): Request<Name> => ({
+  method: request.method,
+  route: request.route,
+  http,
+  auth: request.auth,
+});
+
 /**
  * Apply an HTTP transformation while preserving
  * the route's type and rate-limit metadata.
@@ -23,10 +33,7 @@ export interface Request<Name extends string = string> {
 const mapHttp = <Name extends string>(
   request: Request<Name>,
   transform: (http: HttpClientRequest.HttpClientRequest) => HttpClientRequest.HttpClientRequest,
-): Request<Name> => ({
-  ...request,
-  http: transform(request.http),
-});
+): Request<Name> => withHttp(request, transform(request.http));
 
 const make = <const Name extends string>(
   method: HttpMethod,
@@ -90,10 +97,7 @@ const json = <Name extends string, S extends Schema.Constraint>(
   body: NoInfer<S["Type"]>,
 ) =>
   HttpClientRequest.schemaBodyJson(schema)(request.http, body).pipe(
-    Effect.map((http): Request<Name> => ({
-      ...request,
-      http,
-    })),
+    Effect.map((http): Request<Name> => withHttp(request, http)),
   );
 
 /**

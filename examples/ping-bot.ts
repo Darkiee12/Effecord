@@ -27,7 +27,7 @@ const program = Effect.gen(function* () {
 
   const respond = gateway.handleEvent("MessageCreate", ({ data: message }) =>
     Effect.gen(function* () {
-      if (message.author.bot || message.content !== "!ping") return;
+      if (message.author.bot === true || message.content !== "!ping") return;
 
       const author = Option.getOrElse(
         yield* cache.getUser(message.author.id),

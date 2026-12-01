@@ -73,8 +73,6 @@ export const AuditLogEntry = Schema.Struct({
 
 export type AuditLogEntry = typeof AuditLogEntry.Type;
 
-// Minimal partial integration: the full integration object is not owned by
-// this module. Present in the example payload verbatim.
 export const PartialIntegration = Schema.Struct({
   id: IntegrationId,
   name: Schema.String,

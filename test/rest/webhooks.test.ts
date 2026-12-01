@@ -1,5 +1,16 @@
 import { expect, test } from "bun:test";
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Predicate, Redacted, Schema } from "effect";
+import {
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Formatter,
+  Layer,
+  Option,
+  Predicate,
+  Redacted,
+  Schema,
+} from "effect";
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -136,9 +147,7 @@ test("webhooks bot-authenticated get, edit, and delete send Authorization and au
 
       expect(Redacted.value(hook.token)).toBe("wh-secret-token");
       expect(redactedString(hook.token)).toBe("<redacted:WebhookToken>");
-      expect(
-        JSON.stringify(hook, (_, value) => (Predicate.isBigInt(value) ? String(value) : value)),
-      ).not.toContain("wh-secret-token");
+      expect(Formatter.formatJson(hook)).not.toContain("wh-secret-token");
 
       const edited = yield* rest.webhooks.edit({
         webhookId,

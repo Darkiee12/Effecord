@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
-import { Predicate, Redacted, Schema } from "effect";
+import { Formatter, Redacted, Schema } from "effect";
 
 import { ChannelId } from "@/model/channel";
 import {
@@ -424,9 +424,7 @@ describe("interaction schemas", () => {
     expect(Redacted.isRedacted(decoded.token)).toBe(true);
     expect(Redacted.value(decoded.token)).toBe("ping-token");
     expect(redactedString(decoded.token)).toBe("<redacted:InteractionToken>");
-    expect(
-      JSON.stringify(decoded, (_, value) => (Predicate.isBigInt(value) ? String(value) : value)),
-    ).not.toContain("ping-token");
+    expect(Formatter.formatJson(decoded)).not.toContain("ping-token");
     expect(Schema.encodeSync(InteractionToken)(Redacted.make("ping-token"))).toBe("ping-token");
     expect(Schema.encodeSync(Interaction)(decoded)).toEqual(wire);
   });

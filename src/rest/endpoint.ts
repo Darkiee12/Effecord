@@ -236,8 +236,30 @@ const staticMethodFactory =
   <const R extends NamedRoute>(route: R & StaticRoute<R>) =>
     createStatic<R>(method, route);
 
-const addOptional = <
+const withRequestStep = <
+  NextMode extends EndpointMode,
+  R extends NamedRoute,
+  NextInput,
+  ReqE,
+  ExtraE,
+  A,
+  ResE,
+>(
+  endpoint: {
+    readonly method: Request["method"];
+    readonly route: R;
+    readonly send: (exec: RestExecutor, request: Request) => Effect.Effect<A, ResE>;
+  },
+  step: {
+    readonly adapter: ModeAdapter<NextMode, NextInput>;
+    readonly buildRequest: RequestBuilderMap<NextInput, ReqE | ExtraE>[NextMode];
+  },
+) =>
+  new EndpointImpl(endpoint.method, endpoint.route, step.adapter, step.buildRequest, endpoint.send);
+
+const withOptionalField = <
   Extra,
+  Value,
   ExtraE,
   Mode extends EndpointMode,
   R extends NamedRoute,
@@ -247,18 +269,21 @@ const addOptional = <
   ResE,
 >(
   endpoint: Endpoint<Mode, R, Input, ReqE, A, ResE>,
-  apply: (request: Request, input: Option.Option<Extra>) => Effect.Effect<Request, ExtraE>,
-) => {
-  const next = endpoint.adapter.addOptional<Extra, ReqE, ExtraE>(endpoint.buildRequest, apply);
-
-  return new EndpointImpl(
-    endpoint.method,
-    endpoint.route,
-    next.adapter,
-    next.buildRequest,
-    endpoint.send,
+  pick: (input: Extra) => Option.Option<Value>,
+  apply: (request: Request, value: Value) => Effect.Effect<Request, ExtraE>,
+) =>
+  withRequestStep(
+    endpoint,
+    endpoint.adapter.addOptional<Extra, ReqE, ExtraE>(endpoint.buildRequest, (request, input) =>
+      input.pipe(
+        Option.flatMap(pick),
+        Option.match({
+          onNone: () => Effect.succeed(request),
+          onSome: (value) => apply(request, value),
+        }),
+      ),
+    ),
   );
-};
 
 const addRequired = <
   Extra,
@@ -272,31 +297,21 @@ const addRequired = <
 >(
   endpoint: Endpoint<Mode, R, Input, ReqE, A, ResE>,
   apply: (request: Request, input: Extra) => Effect.Effect<Request, ExtraE>,
-) => {
-  const next = endpoint.adapter.addRequired<Extra, ReqE, ExtraE>(endpoint.buildRequest, apply);
-
-  return new EndpointImpl(
-    endpoint.method,
-    endpoint.route,
-    next.adapter,
-    next.buildRequest,
-    endpoint.send,
+) =>
+  withRequestStep(
+    endpoint,
+    endpoint.adapter.addRequired<Extra, ReqE, ExtraE>(endpoint.buildRequest, apply),
   );
-};
 
 const withQuery =
   <const Q extends QuerySchema>(schema: Q) =>
   <Mode extends EndpointMode, R extends NamedRoute, Input, ReqE, A, ResE>(
     endpoint: Endpoint<Mode, R, Input, ReqE, A, ResE>,
   ) =>
-    addOptional(endpoint, (request, input: Option.Option<{ readonly query?: Q["Type"] }>) =>
-      input.pipe(
-        Option.flatMap(({ query }) => Option.fromUndefinedOr(query)),
-        Option.match({
-          onNone: () => Effect.succeed(request),
-          onSome: (query) => Request.schemaQuery(request, schema, query),
-        }),
-      ),
+    withOptionalField(
+      endpoint,
+      (input: { readonly query?: Q["Type"] }) => Option.fromUndefinedOr(input.query),
+      (request, query) => Request.schemaQuery(request, schema, query),
     );
 
 const withBody =
@@ -313,14 +328,10 @@ const withOptionalBody =
   <Mode extends EndpointMode, R extends NamedRoute, Input, ReqE, A, ResE>(
     endpoint: Endpoint<Mode, R, Input, ReqE, A, ResE>,
   ) =>
-    addOptional(endpoint, (request, input: Option.Option<{ readonly body?: B["Type"] }>) =>
-      input.pipe(
-        Option.flatMap(({ body }) => Option.fromUndefinedOr(body)),
-        Option.match({
-          onNone: () => Effect.succeed(request),
-          onSome: (body) => Request.json(request, schema, body),
-        }),
-      ),
+    withOptionalField(
+      endpoint,
+      (input: { readonly body?: B["Type"] }) => Option.fromUndefinedOr(input.body),
+      (request, body) => Request.json(request, schema, body),
     );
 
 const withFormData =
@@ -358,14 +369,10 @@ const withMultipart =
 const withAuditLogReason = <Mode extends EndpointMode, R extends NamedRoute, Input, ReqE, A, ResE>(
   endpoint: Endpoint<Mode, R, Input, ReqE, A, ResE>,
 ) =>
-  addOptional(endpoint, (request, input: Option.Option<{ readonly reason?: string }>) =>
-    input.pipe(
-      Option.flatMap(({ reason }) => Option.fromUndefinedOr(reason)),
-      Option.match({
-        onNone: () => Effect.succeed(request),
-        onSome: (reason) => Request.auditLogReason(request, reason),
-      }),
-    ),
+  withOptionalField(
+    endpoint,
+    (input: { readonly reason?: string }) => Option.fromUndefinedOr(input.reason),
+    (request, reason) => Request.auditLogReason(request, reason),
   );
 
 const unauthenticated = <Mode extends EndpointMode, R extends NamedRoute, Input, ReqE, A, ResE>(

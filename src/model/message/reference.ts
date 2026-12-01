@@ -65,8 +65,6 @@ export type MessageActivity = typeof MessageActivity.Type;
 export const MentionChannel = Schema.Struct({
   id: ChannelId,
   guildId: GuildId,
-  // TODO: correlate with KnownChannelType once the channel import surface
-  // allows more than ChannelId/MessageId. Plain int for now.
   type: Schema.Int,
   name: Schema.String,
 }).pipe(

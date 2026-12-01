@@ -183,7 +183,7 @@ export const AttachmentCommandInteractionOption = Schema.Struct({
 
 export type AttachmentCommandInteractionOption = typeof AttachmentCommandInteractionOption.Type;
 
-const LeafCommandInteractionOption = Schema.Union([
+const leafCommandInteractionOptions = [
   StringCommandInteractionOption,
   IntegerCommandInteractionOption,
   BooleanCommandInteractionOption,
@@ -193,7 +193,9 @@ const LeafCommandInteractionOption = Schema.Union([
   MentionableCommandInteractionOption,
   NumberCommandInteractionOption,
   AttachmentCommandInteractionOption,
-]);
+] as const;
+
+const LeafCommandInteractionOption = Schema.Union(leafCommandInteractionOptions);
 
 type LeafCommandInteractionOption = typeof LeafCommandInteractionOption.Type;
 
@@ -268,15 +270,7 @@ export const ApplicationCommandInteractionDataOption: Schema.Codec<
 > = Schema.Union([
   SubCommandInteractionOption,
   SubCommandGroupInteractionOption,
-  StringCommandInteractionOption,
-  IntegerCommandInteractionOption,
-  BooleanCommandInteractionOption,
-  UserCommandInteractionOption,
-  ChannelCommandInteractionOption,
-  RoleCommandInteractionOption,
-  MentionableCommandInteractionOption,
-  NumberCommandInteractionOption,
-  AttachmentCommandInteractionOption,
+  ...leafCommandInteractionOptions,
 ]);
 
 const commandDataBaseFields = {

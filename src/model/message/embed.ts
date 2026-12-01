@@ -157,8 +157,6 @@ export const Embed = Schema.Struct({
   author: Schema.optionalKey(EmbedAuthor),
   // Docs cap fields at 25; character limits are send-side validation.
   fields: Schema.optionalKey(Schema.Array(EmbedField).check(Schema.isMaxLength(25))),
-  // TODO: model component-embed children once their allowed subset is pinned
-  // down. Only present on `components` type embeds.
   components: Schema.optionalKey(Schema.Array(Schema.Unknown)),
   flags: Schema.optionalKey(EmbedFlags),
 });

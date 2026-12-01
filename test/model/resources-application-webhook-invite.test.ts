@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
-import { DateTime, Predicate, Redacted, Schema } from "effect";
+import { DateTime, Formatter, Redacted, Schema } from "effect";
 import {
   Application,
   ApplicationEventWebhookStatus,
@@ -133,9 +133,7 @@ describe("webhook resource", () => {
 
     expect(Redacted.value(webhook.token)).toBe("test-webhook-token");
     expect(redactedString(webhook.token)).toBe("<redacted:WebhookToken>");
-    expect(
-      JSON.stringify(webhook, (_, value) => (Predicate.isBigInt(value) ? String(value) : value)),
-    ).not.toContain("test-webhook-token");
+    expect(Formatter.formatJson(webhook)).not.toContain("test-webhook-token");
     expect(Schema.encodeSync(Webhook)(webhook)).toEqual(wire);
     expect(Schema.encodeSync(WebhookToken)(Redacted.make("test-webhook-token"))).toBe(
       "test-webhook-token",

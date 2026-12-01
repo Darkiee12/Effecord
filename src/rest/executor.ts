@@ -64,12 +64,6 @@ const maxDuration = (
       ),
   });
 
-/**
- * Create the internal Discord REST request executor.
- *
- * Handles auth header attachment, rate-limit coordinator permits,
- * 429 retry scheduling, and JSON/204 response decoding.
- */
 const make = (
   http: HttpClient.HttpClient,
   token: Redacted.Redacted<string>,

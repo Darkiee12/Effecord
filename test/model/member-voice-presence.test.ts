@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
-import { Predicate, Redacted, Schema, type DateTime } from "effect";
+import { Formatter, Redacted, Schema, type DateTime } from "effect";
 import type { ChannelId } from "@/model/channel/channel";
 import { User, type UserId } from "@/model/user/user";
 import {
@@ -279,9 +279,9 @@ describe("presence model", () => {
 
     expect(Redacted.value(joinSecret)).toBe("025ed05c71f639de8bfaa0d679d7c94b2fdce12f");
     expect(redactedString(joinSecret)).toBe("<redacted:ActivityJoinSecret>");
-    expect(
-      JSON.stringify(presence, (_, value) => (Predicate.isBigInt(value) ? String(value) : value)),
-    ).not.toContain("025ed05c71f639de8bfaa0d679d7c94b2fdce12f");
+    expect(Formatter.formatJson(presence)).not.toContain(
+      "025ed05c71f639de8bfaa0d679d7c94b2fdce12f",
+    );
     expect(presence.clientStatus).toEqual({ desktop: "online" });
     expect(Schema.encodeSync(Presence)(presence)).toEqual(examplePresence);
     expectTypeOf<Presence["status"]>().toEqualTypeOf<PresenceStatus>();
@@ -371,11 +371,15 @@ describe("presence model", () => {
       flags: 4099,
     });
 
+    if (activity.flags === undefined) {
+      throw new Error("Expected activity flags");
+    }
+
     expect(activity.flags).toBeInstanceOf(ActivityBitSet);
-    expect(activity.flags?.bits).toBe(4099n);
-    expect(activity.flags?.has("Instance")).toBe(true);
-    expect(activity.flags?.has("Join")).toBe(true);
-    expect(Schema.encodeSync(ActivityFlags)(activity.flags!)).toBe(4099);
+    expect(activity.flags.bits).toBe(4099n);
+    expect(activity.flags.has("Instance")).toBe(true);
+    expect(activity.flags.has("Join")).toBe(true);
+    expect(Schema.encodeSync(ActivityFlags)(activity.flags)).toBe(4099);
 
     expect(() =>
       Schema.decodeUnknownSync(Activity)({
@@ -405,12 +409,12 @@ describe("presence model", () => {
 
     if (
       !Redacted.isRedacted(secretsActivity.secrets?.spectate) ||
-      !Redacted.isRedacted(secretsActivity.secrets?.match)
+      !Redacted.isRedacted(secretsActivity.secrets.match)
     ) {
       throw new Error("Expected redacted spectate and match secrets");
     }
 
-    expect(Redacted.isRedacted(secretsActivity.secrets?.join)).toBe(true);
+    expect(Redacted.isRedacted(secretsActivity.secrets.join)).toBe(true);
     expect(redactedString(secretsActivity.secrets.spectate)).toBe(
       "<redacted:ActivitySpectateSecret>",
     );
@@ -438,11 +442,7 @@ describe("presence model", () => {
 
     expect(Redacted.value(userWithEmail.email)).toBe("mason@discord.example");
     expect(redactedString(userWithEmail.email)).toBe("<redacted:UserEmail>");
-    expect(
-      JSON.stringify(userWithEmail, (_, value) =>
-        Predicate.isBigInt(value) ? String(value) : value,
-      ),
-    ).not.toContain("mason@discord.example");
+    expect(Formatter.formatJson(userWithEmail)).not.toContain("mason@discord.example");
     expect(Schema.encodeSync(User)(userWithEmail)).toEqual({
       ...exampleUser,
       email: "mason@discord.example",

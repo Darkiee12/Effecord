@@ -208,8 +208,13 @@ describe("embeds", () => {
     } as const;
 
     const embed = Schema.decodeSync(Embed)(wire);
+
+    if (embed.timestamp === undefined) {
+      throw new Error("Expected embed timestamp");
+    }
+
     expect(embed.type).toBe("rich");
-    expect(DateTime.toEpochMillis(embed.timestamp!)).toBe(1704164645000);
+    expect(DateTime.toEpochMillis(embed.timestamp)).toBe(1704164645000);
     expect(embed.fields?.length).toBe(2);
     expect(embed.flags?.has("ContainsExplicitContent")).toBe(true);
     expect(Schema.encodeSync(Embed)(embed)).toEqual(wire);

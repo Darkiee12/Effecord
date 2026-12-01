@@ -1,11 +1,16 @@
-import { Schema } from "effect";
+import { Console, Effect, Option, Schema } from "effect";
 import { Permission } from "@/model/permission/flags";
 import { PermissionOverwrite } from "@/model/permission/overwrite";
 
-const token = Bun.env.DISCORD_TOKEN;
-const guildId = Bun.env.TEST_GUILD_ID;
+const token = Option.fromUndefinedOr(Bun.env.DISCORD_TOKEN).pipe(
+  Option.filter((value) => value.length > 0),
+);
 
-if (!token || !guildId) {
+const guildId = Option.fromUndefinedOr(Bun.env.TEST_GUILD_ID).pipe(
+  Option.filter((value) => value.length > 0),
+);
+
+if (Option.isNone(token) || Option.isNone(guildId)) {
   throw new Error("Missing Discord bot token or guild ID");
 }
 
@@ -19,9 +24,9 @@ const ChannelProbe = Schema.Struct({
   }),
 );
 
-const response = await fetch(`https://discord.com/api/v10/guilds/${guildId}/channels`, {
+const response = await fetch(`https://discord.com/api/v10/guilds/${guildId.value}/channels`, {
   headers: {
-    Authorization: `Bot ${token}`,
+    Authorization: `Bot ${token.value}`,
   },
 });
 
@@ -31,23 +36,27 @@ if (!response.ok) {
 
 const channels = Schema.decodeUnknownSync(Schema.Array(ChannelProbe))(await response.json());
 
-let count = 0;
+const program = Effect.gen(function* () {
+  let count = 0;
 
-for (const channel of channels) {
-  for (const overwrite of channel.permissionOverwrites ?? []) {
-    count++;
+  for (const channel of channels) {
+    for (const overwrite of channel.permissionOverwrites ?? []) {
+      count++;
 
-    console.log("Channel:", channel.id);
-    console.log("Overwrite type:", overwrite.type);
-    console.log("Allow is class:", overwrite.allow instanceof Permission);
-    console.log("Allow:", overwrite.allow.toArray());
-    console.log("Deny:", overwrite.deny.toArray());
+      yield* Console.log("Channel:", channel.id);
+      yield* Console.log("Overwrite type:", overwrite.type);
+      yield* Console.log("Allow is class:", overwrite.allow instanceof Permission);
+      yield* Console.log("Allow:", overwrite.allow.toArray());
+      yield* Console.log("Deny:", overwrite.deny.toArray());
 
-    const encoded = Schema.encodeSync(PermissionOverwrite)(overwrite);
+      const encoded = yield* Schema.encodeEffect(PermissionOverwrite)(overwrite);
 
-    console.log("Encoded:", encoded);
-    console.log("---");
+      yield* Console.log("Encoded:", encoded);
+      yield* Console.log("---");
+    }
   }
-}
 
-console.log(`Validated ${count} permission overwrites`);
+  yield* Console.log(`Validated ${count} permission overwrites`);
+});
+
+await Effect.runPromise(program);
