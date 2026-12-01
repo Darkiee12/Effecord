@@ -3,6 +3,7 @@ import {
   Clock,
   Context,
   Deferred,
+  Duration,
   Effect,
   Exit,
   Fiber,
@@ -20,14 +21,17 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
 import { DiscordConfig, type DiscordGatewayOptions } from "@/config";
+import { ShardStatus, type ShardSnapshot } from "@/gateway";
 import { DiscordGateway } from "@/gateway/client";
 import {
   GatewayConfigurationError,
   GatewayDiscoveryError,
   GatewayFatalClose,
+  GatewaySendError,
 } from "@/gateway/error";
 import { IdentifyLimiter } from "@/gateway/identify-limiter";
 import { MemoryShardStateStore } from "@/gateway/state-store";
+import { ChannelId } from "@/model/channel";
 import { type GatewayEvent, GatewayOpcode as Op } from "@/model/gateway";
 import { GuildId } from "@/model/guild";
 import type { MessageId } from "@/model/message";
@@ -543,6 +547,235 @@ test("explicit none compression omits compress= from the shard URL", async () =>
       expect(socket.url).toBe(defaultDiscovery.url + gatewayQuery);
       yield* socket.receive(hello);
       expect(yield* Queue.take(socket.sent)).toMatchObject(identify(0, 1));
+    }),
+  );
+});
+
+test("shardStatus, shardStatuses, and shardChanges track managed shards and fail with UnknownShard otherwise", async () => {
+  await run(
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+
+      const { connections, gateway } = yield* Scope.provide(scope)(
+        launch({ shardCount: 4, shardRange: { start: 2, end: 4 }, compression: "none" }),
+      );
+
+      const changesFiber = yield* gateway.shardChanges(3).pipe(Stream.runCollect, Effect.forkChild);
+
+      yield* TestClock.adjust(0);
+      const shard2 = yield* Queue.take(connections);
+      const shard3 = yield* Queue.take(connections);
+
+      expect(Schema.is(ShardStatus)("Connecting")).toBe(true);
+      expect(yield* gateway.shardStatuses).toEqual([
+        {
+          shardId: 2,
+          status: "Connecting",
+          latency: Option.none(),
+          sequence: Option.none(),
+          reconnectAttempts: 0,
+        },
+        {
+          shardId: 3,
+          status: "Connecting",
+          latency: Option.none(),
+          sequence: Option.none(),
+          reconnectAttempts: 0,
+        },
+      ]);
+
+      yield* shard2.receive(hello);
+      yield* shard3.receive(hello);
+      expect(yield* Queue.take(shard2.sent)).toMatchObject(identify(2, 4));
+      expect(yield* Queue.take(shard3.sent)).toMatchObject(identify(3, 4));
+      yield* shard2.receive(ready(1));
+      yield* shard3.receive(ready(7));
+      yield* gateway.dispatches.pipe(Stream.take(2), Stream.runDrain);
+
+      yield* TestClock.adjust(10_000);
+      expect(yield* Queue.take(shard3.sent)).toEqual({ op: Op.Heartbeat, d: 7 });
+      yield* TestClock.adjust(21);
+      yield* shard3.receive({ op: Op.HeartbeatAck });
+      yield* TestClock.adjust(0);
+
+      const status3: ShardSnapshot = yield* gateway.shardStatus(3);
+
+      expect(status3).toEqual({
+        shardId: 3,
+        status: "Ready",
+        latency: Option.some(Duration.millis(21)),
+        sequence: Option.some(7),
+        reconnectAttempts: 0,
+      });
+
+      const unknownStatus = yield* gateway.shardStatus(1).pipe(Effect.flip);
+
+      expect(unknownStatus).toBeInstanceOf(GatewaySendError);
+      expect(unknownStatus).toMatchObject({ shardId: 1, reason: "UnknownShard" });
+
+      const unknownChanges = yield* gateway.shardChanges(1).pipe(Stream.runCollect, Effect.flip);
+
+      expect(unknownChanges).toBeInstanceOf(GatewaySendError);
+      expect(unknownChanges).toMatchObject({ shardId: 1, reason: "UnknownShard" });
+
+      yield* Scope.close(scope, Exit.void);
+      yield* Effect.all([shard2.closed, shard3.closed]);
+
+      const snapshots = yield* Fiber.join(changesFiber);
+
+      expect(snapshots.map((entry) => entry.status)).toEqual([
+        "Connecting",
+        "Identifying",
+        "Ready",
+        "Ready",
+        "Closed",
+      ]);
+    }),
+  );
+});
+
+test("restartShard restarts managed shards with resume or fresh identify and rejects unknown shards", async () => {
+  await run(
+    Effect.gen(function* () {
+      const { connections, gateway } = yield* launch({ shardCount: 1, compression: "none" });
+      const first = yield* Queue.take(connections);
+      const readyEvent = yield* gateway.fromEvent("Ready").pipe(Stream.runHead, Effect.forkChild);
+
+      yield* TestClock.adjust(0);
+      yield* first.receive(hello);
+      expect(yield* Queue.take(first.sent)).toMatchObject(identify(0, 1));
+      yield* first.receive(ready(4));
+      yield* Fiber.join(readyEvent);
+
+      yield* gateway.restartShard(0, { resume: true });
+      expect(yield* Queue.take(first.sent)).toMatchObject({ code: 3000 });
+      yield* first.closed;
+
+      const second = yield* Queue.take(connections);
+
+      const resumedEvent = yield* gateway
+        .fromEvent("Resumed")
+        .pipe(Stream.runHead, Effect.forkChild);
+
+      yield* TestClock.adjust(0);
+      expect(second.url).toBe(gatewayReady.resume_gateway_url + gatewayQuery);
+      yield* second.receive(hello);
+      expect(yield* Queue.take(second.sent)).toEqual({
+        op: Op.Resume,
+        d: { token: "sharder-test-token", session_id: gatewayReady.session_id, seq: 4 },
+      });
+      yield* second.receive({ op: Op.Dispatch, t: "RESUMED", s: 5, d: {} });
+      yield* Fiber.join(resumedEvent);
+
+      yield* gateway.restartShard(0, { resume: false });
+      expect(yield* Queue.take(second.sent)).toMatchObject({ code: 3000 });
+      yield* second.closed;
+
+      const third = yield* Queue.take(connections);
+
+      expect(third.url).toBe(defaultDiscovery.url + gatewayQuery);
+      yield* third.receive(hello);
+      yield* TestClock.adjust(5_000);
+      expect(yield* Queue.take(third.sent)).toMatchObject(identify(0, 1));
+
+      const unknownRestart = yield* gateway.restartShard(2).pipe(Effect.flip);
+
+      expect(unknownRestart).toBeInstanceOf(GatewaySendError);
+      expect(unknownRestart).toMatchObject({ shardId: 2, reason: "UnknownShard" });
+    }),
+  );
+});
+
+test("setPresence targets one shard or broadcasts to all managed shards, and updateVoiceState routes by guild", async () => {
+  const guildOnShard2 = Schema.decodeSync(GuildId)(((1n << 60n) | (2n << 22n) | 7n).toString());
+  const guildOnShard3 = Schema.decodeSync(GuildId)(((1n << 60n) | (3n << 22n) | 9n).toString());
+  const guildOnShard0 = Schema.decodeSync(GuildId)("42");
+  const voiceChannelId = Schema.decodeSync(ChannelId)("555");
+
+  await run(
+    Effect.gen(function* () {
+      const { connections, gateway } = yield* launch({
+        shardCount: 4,
+        shardRange: { start: 2, end: 4 },
+        compression: "none",
+      });
+
+      const shard2 = yield* Queue.take(connections);
+      const shard3 = yield* Queue.take(connections);
+
+      yield* shard2.receive(hello);
+      yield* shard3.receive(hello);
+      expect(yield* Queue.take(shard2.sent)).toMatchObject(identify(2, 4));
+      expect(yield* Queue.take(shard3.sent)).toMatchObject(identify(3, 4));
+      yield* shard2.receive(ready(1));
+      yield* shard3.receive(ready(1));
+      yield* gateway.dispatches.pipe(Stream.take(2), Stream.runDrain);
+
+      const dndPresence = {
+        since: null,
+        activities: [{ name: "Effecord", type: 0 }],
+        status: "dnd",
+        afk: false,
+      } as const;
+
+      yield* gateway.setPresence(dndPresence);
+      expect(yield* Queue.take(shard2.sent)).toEqual({ op: Op.UpdatePresence, d: dndPresence });
+      expect(yield* Queue.take(shard3.sent)).toEqual({ op: Op.UpdatePresence, d: dndPresence });
+
+      const idlePresence = {
+        since: 1_234,
+        activities: [],
+        status: "idle",
+        afk: true,
+      } as const;
+
+      yield* gateway.setPresence(idlePresence, 2);
+      expect(yield* Queue.take(shard2.sent)).toEqual({ op: Op.UpdatePresence, d: idlePresence });
+      expect(yield* Queue.poll(shard3.sent)).toEqual(Option.none());
+
+      const unknownPresence = yield* gateway.setPresence(idlePresence, 0).pipe(Effect.flip);
+
+      expect(unknownPresence).toMatchObject({ shardId: 0, reason: "UnknownShard" });
+
+      yield* gateway.updateVoiceState({
+        guildId: guildOnShard3,
+        channelId: voiceChannelId,
+        selfMute: true,
+      });
+
+      expect(yield* Queue.take(shard3.sent)).toEqual({
+        op: Op.UpdateVoiceState,
+        d: {
+          guild_id: guildOnShard3.toString(),
+          channel_id: voiceChannelId.toString(),
+          self_mute: true,
+          self_deaf: false,
+        },
+      });
+      expect(yield* Queue.poll(shard2.sent)).toEqual(Option.none());
+
+      yield* gateway.updateVoiceState({
+        guildId: guildOnShard2,
+        channelId: null,
+        selfDeaf: true,
+      });
+
+      expect(yield* Queue.take(shard2.sent)).toEqual({
+        op: Op.UpdateVoiceState,
+        d: {
+          guild_id: guildOnShard2.toString(),
+          channel_id: null,
+          self_mute: false,
+          self_deaf: true,
+        },
+      });
+      expect(yield* Queue.poll(shard3.sent)).toEqual(Option.none());
+
+      const unknownVoice = yield* gateway
+        .updateVoiceState({ guildId: guildOnShard0, channelId: null })
+        .pipe(Effect.flip);
+
+      expect(unknownVoice).toMatchObject({ shardId: 0, reason: "UnknownShard" });
     }),
   );
 });

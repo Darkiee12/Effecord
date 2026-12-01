@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   Deferred,
+  Duration,
   Effect,
   Exit,
   Fiber,
@@ -12,6 +13,7 @@ import {
   Ref,
   Schema,
   Scope,
+  Stream,
 } from "effect";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
@@ -466,6 +468,193 @@ test("explicit none compression omits compress= and keeps text frames working", 
       expect(socket.url).toBe(initialUrl + gatewayQuery);
       yield* socket.receive(hello);
       expect(yield* Queue.take(socket.sent)).toEqual(identify);
+    }),
+  );
+});
+
+test("shard snapshot and changes track lifecycle transitions, latency, and clean stream completion", async () => {
+  await run(
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const { shard, connections, events } = yield* Scope.provide(scope)(launch);
+      const changesFiber = yield* shard.changes.pipe(Stream.runCollect, Effect.forkChild);
+
+      yield* TestClock.adjust(0);
+      const first = yield* Queue.take(connections);
+
+      expect(yield* shard.snapshot).toEqual({
+        shardId: 0,
+        status: "Connecting",
+        latency: Option.none(),
+        sequence: Option.none(),
+        reconnectAttempts: 0,
+      });
+
+      yield* first.receive(hello);
+      expect(yield* Queue.take(first.sent)).toEqual(identify);
+      expect((yield* shard.snapshot).status).toBe("Identifying");
+
+      yield* first.receive(ready(4));
+      expect((yield* Queue.take(events))._tag).toBe("Ready");
+      expect(yield* shard.snapshot).toEqual({
+        shardId: 0,
+        status: "Ready",
+        latency: Option.none(),
+        sequence: Option.some(4),
+        reconnectAttempts: 0,
+      });
+
+      yield* TestClock.adjust(10_000);
+      expect(yield* Queue.take(first.sent)).toEqual({ op: Op.Heartbeat, d: 4 });
+      yield* TestClock.adjust(37);
+      yield* first.receive({ op: Op.HeartbeatAck });
+      yield* TestClock.adjust(0);
+      expect(yield* shard.snapshot).toEqual({
+        shardId: 0,
+        status: "Ready",
+        latency: Option.some(Duration.millis(37)),
+        sequence: Option.some(4),
+        reconnectAttempts: 0,
+      });
+
+      yield* first.receive({ op: Op.Reconnect });
+      expect(yield* Queue.take(first.sent)).toMatchObject({ code: 3000 });
+      yield* first.closed;
+
+      const second = yield* Queue.take(connections);
+
+      yield* second.receive(hello);
+      expect(yield* Queue.take(second.sent)).toEqual(resume(4));
+      expect(yield* shard.snapshot).toEqual({
+        shardId: 0,
+        status: "Resuming",
+        latency: Option.some(Duration.millis(37)),
+        sequence: Option.some(4),
+        reconnectAttempts: 1,
+      });
+
+      yield* second.receive({ op: Op.Dispatch, t: "RESUMED", s: 5, d: {} });
+      expect((yield* Queue.take(events))._tag).toBe("Resumed");
+      expect(yield* shard.snapshot).toEqual({
+        shardId: 0,
+        status: "Ready",
+        latency: Option.some(Duration.millis(37)),
+        sequence: Option.some(5),
+        reconnectAttempts: 0,
+      });
+
+      yield* Scope.close(scope, Exit.void);
+      yield* second.closed;
+      expect((yield* shard.snapshot).status).toBe("Closed");
+
+      const observed = yield* Fiber.join(changesFiber);
+
+      expect(observed.map((entry) => entry.status)).toEqual([
+        "Connecting",
+        "Identifying",
+        "Ready",
+        "Ready",
+        "Reconnecting",
+        "Connecting",
+        "Resuming",
+        "Ready",
+        "Closed",
+      ]);
+    }),
+  );
+});
+
+test("fatal close transitions shard snapshot directly to Closed and terminates changes stream", async () => {
+  await run(
+    Effect.gen(function* () {
+      const { shard, connections } = yield* launch;
+      const changesFiber = yield* shard.changes.pipe(Stream.runCollect, Effect.forkChild);
+
+      yield* TestClock.adjust(0);
+      const socket = yield* Queue.take(connections);
+
+      yield* socket.receive(hello);
+      expect(yield* Queue.take(socket.sent)).toEqual(identify);
+      yield* socket.close(4004);
+      const failure = yield* shard.awaitFailure.pipe(Effect.flip);
+
+      expect(failure).toBeInstanceOf(GatewayFatalClose);
+      expect((yield* shard.snapshot).status).toBe("Closed");
+
+      const observed = yield* Fiber.join(changesFiber);
+
+      expect(observed.map((entry) => entry.status)).toEqual([
+        "Connecting",
+        "Identifying",
+        "Closed",
+      ]);
+    }),
+  );
+});
+
+test("restart with resume: true (default) closes cleanly with 3000, preserves session, and resumes", async () => {
+  await run(
+    Effect.gen(function* () {
+      const { shard, store, connections, events, identifyCalls } = yield* launch;
+      const first = yield* Queue.take(connections);
+
+      yield* first.receive(hello);
+      expect(yield* Queue.take(first.sent)).toEqual(identify);
+      yield* first.receive(ready(9));
+      expect((yield* Queue.take(events))._tag).toBe("Ready");
+      expect(Option.isSome(yield* store.get(0))).toBe(true);
+
+      yield* shard.restart();
+      expect(yield* Queue.take(first.sent)).toMatchObject({ code: 3000 });
+      yield* first.closed;
+
+      const second = yield* Queue.take(connections);
+
+      expect(second.url).toBe(gatewayReady.resume_gateway_url + gatewayQuery);
+      yield* second.receive(hello);
+      expect(yield* Queue.take(second.sent)).toEqual(resume(9));
+      yield* second.receive({ op: Op.Dispatch, t: "RESUMED", s: 10, d: {} });
+      expect((yield* Queue.take(events))._tag).toBe("Resumed");
+      expect(yield* Ref.get(identifyCalls)).toBe(1);
+      expect(yield* shard.snapshot).toMatchObject({
+        status: "Ready",
+        sequence: Option.some(10),
+        reconnectAttempts: 0,
+      });
+    }),
+  );
+});
+
+test("restart with resume: false closes cleanly with 3000, clears session, and re-identifies", async () => {
+  await run(
+    Effect.gen(function* () {
+      const { shard, store, connections, events, identifyCalls } = yield* launch;
+      const first = yield* Queue.take(connections);
+
+      yield* first.receive(hello);
+      expect(yield* Queue.take(first.sent)).toEqual(identify);
+      yield* first.receive(ready(9));
+      expect((yield* Queue.take(events))._tag).toBe("Ready");
+      expect(Option.isSome(yield* store.get(0))).toBe(true);
+
+      yield* shard.restart({ resume: false });
+      expect(yield* Queue.take(first.sent)).toMatchObject({ code: 3000 });
+      yield* first.closed;
+      expect(yield* store.get(0)).toEqual(Option.none());
+
+      const second = yield* Queue.take(connections);
+
+      expect(second.url).toBe(initialUrl + gatewayQuery);
+      yield* second.receive(hello);
+      expect(yield* Queue.take(second.sent)).toEqual(identify);
+      expect(yield* Ref.get(identifyCalls)).toBe(2);
+      yield* second.receive(ready(1));
+      expect((yield* Queue.take(events))._tag).toBe("Ready");
+      expect(yield* shard.snapshot).toMatchObject({
+        status: "Ready",
+        sequence: Option.some(1),
+        reconnectAttempts: 0,
+      });
     }),
   );
 });

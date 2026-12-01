@@ -17,9 +17,9 @@ export interface DiscordClientEnvWithCacheOptions extends DiscordEnvConfigOption
   readonly cache?: CacheOptions;
 }
 
-const wireWithGateway = <E, R>(
+const wireWithGateway = <E, R, GE, GR>(
   configLayer: Layer.Layer<DiscordConfig, E, R>,
-  gatewayLayer: typeof DiscordGateway.layer | typeof DiscordGateway.layerWithDependencies,
+  gatewayLayer: Layer.Layer<DiscordGateway, GE, GR>,
 ) => {
   const restLayer = DiscordRest.layerConfig.pipe(Layer.provideMerge(configLayer));
 

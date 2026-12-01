@@ -1,16 +1,30 @@
 import { Context, Effect, Layer, Option, PubSub, Schema, Semaphore, Stream } from "effect";
 
 import { DiscordConfig } from "@/config";
+import type { ChannelId } from "@/model/channel";
 import type { GuildId } from "@/model/guild";
-import { LargeThreshold, type GatewayCommand, type GatewayEvent } from "@/model/gateway";
+import {
+  GatewayOpcode as Op,
+  LargeThreshold,
+  type GatewayCommand,
+  type GatewayEvent,
+  type PresenceData,
+} from "@/model/gateway";
 import { DiscordRest } from "@/rest/client";
 import { GatewayConfigurationError, GatewayDiscoveryError, GatewaySendError } from "./error";
 import { IdentifyLimiter } from "./identify-limiter";
-import { startShard, type Shard } from "./shard";
+import { startShard, type Shard, type ShardRestartOptions, type ShardSnapshot } from "./shard";
 
 type EventTag = GatewayEvent["_tag"];
 
 type EventOf<Tag extends EventTag> = Extract<GatewayEvent, { readonly _tag: Tag }>;
+
+export interface UpdateVoiceStateInput {
+  readonly guildId: GuildId;
+  readonly channelId: ChannelId | null;
+  readonly selfMute?: boolean;
+  readonly selfDeaf?: boolean;
+}
 
 export interface GatewayDispatch {
   readonly index: number;
@@ -150,18 +164,73 @@ const makeSharder = Effect.gen(function* () {
     shards.set(id, shard);
   }
 
+  const managedShards = Array.from(shards.values());
+
+  const getShard = (shardId: number): Effect.Effect<Shard, GatewaySendError> =>
+    Effect.fromOption(
+      Option.fromUndefinedOr(shards.get(shardId)),
+      () => new GatewaySendError({ shardId, reason: "UnknownShard" }),
+    );
+
   const send = (shardId: number, command: GatewayCommand) =>
-    shards.get(shardId)?.send(command) ??
-    Effect.fail(new GatewaySendError({ shardId, reason: "UnknownShard" }));
+    getShard(shardId).pipe(Effect.flatMap((shard) => shard.send(command)));
 
   const sendForGuild = (guildId: GuildId, command: GatewayCommand) =>
     send(shardForGuild(guildId, count), command);
+
+  const shardStatus = (shardId: number): Effect.Effect<ShardSnapshot, GatewaySendError> =>
+    getShard(shardId).pipe(Effect.flatMap((shard) => shard.snapshot));
+
+  const shardStatuses: Effect.Effect<ReadonlyArray<ShardSnapshot>> = Effect.forEach(
+    managedShards,
+    (shard) => shard.snapshot,
+    { concurrency: "unbounded" },
+  );
+
+  const shardChanges = (shardId: number): Stream.Stream<ShardSnapshot, GatewaySendError> =>
+    Stream.unwrap(getShard(shardId).pipe(Effect.map((shard) => shard.changes)));
+
+  const restartShard = (
+    shardId: number,
+    options?: ShardRestartOptions,
+  ): Effect.Effect<void, GatewaySendError> =>
+    getShard(shardId).pipe(Effect.flatMap((shard) => shard.restart(options)));
+
+  const setPresence = (presence: PresenceData, shardId?: number) => {
+    const command: GatewayCommand = { op: Op.UpdatePresence, d: presence };
+
+    return Option.match(Option.fromUndefinedOr(shardId), {
+      onSome: (target) => send(target, command),
+      onNone: () =>
+        Effect.forEach(managedShards, (shard) => shard.send(command), {
+          concurrency: "unbounded",
+          discard: true,
+        }),
+    });
+  };
+
+  const updateVoiceState = (input: UpdateVoiceStateInput) =>
+    sendForGuild(input.guildId, {
+      op: Op.UpdateVoiceState,
+      d: {
+        guildId: input.guildId,
+        channelId: input.channelId,
+        selfMute: input.selfMute ?? false,
+        selfDeaf: input.selfDeaf ?? false,
+      },
+    });
 
   return {
     shardCount: count,
     send,
     sendForGuild,
-    awaitFailure: Effect.raceAllFirst(Array.from(shards.values(), (shard) => shard.awaitFailure)),
+    shardStatus,
+    shardStatuses,
+    shardChanges,
+    restartShard,
+    setPresence,
+    updateVoiceState,
+    awaitFailure: Effect.raceAllFirst(managedShards.map((shard) => shard.awaitFailure)),
   };
 });
 

@@ -215,6 +215,12 @@ const launch = (options?: CacheOptions, drivers?: Layer.Layer<DiscordCacheDriver
       handleEvent: () => Effect.void,
       send: () => Effect.void,
       sendForGuild: () => Effect.void,
+      shardStatus: () => Effect.die("unused"),
+      shardStatuses: Effect.succeed([]),
+      shardChanges: () => Stream.empty,
+      restartShard: () => Effect.void,
+      setPresence: () => Effect.void,
+      updateVoiceState: () => Effect.void,
       chunkGuild: () => Effect.die("unused"),
       awaitFailure: Effect.never,
     });

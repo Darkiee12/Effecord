@@ -3,6 +3,7 @@ import {
   Clock,
   Data,
   Deferred,
+  type Duration,
   Effect,
   FiberHandle,
   Match,
@@ -13,6 +14,8 @@ import {
   Redacted,
   Schema,
   Semaphore,
+  Stream,
+  SubscriptionRef,
 } from "effect";
 import { Socket } from "effect/socket";
 
@@ -25,17 +28,23 @@ import {
   decodeGatewayEvent,
   type GatewayCommand,
   type GatewayEvent,
+  type GatewayFrame,
   type GatewayIntentBitSet,
   type GatewayOutbound,
   type GatewayUrl,
   type PresenceData,
 } from "@/model/gateway";
-import { GatewayDecompressor, type GatewayCompression } from "./compression";
+import {
+  GatewayDecompressor,
+  type GatewayCompression,
+  type GatewayTransportFrame,
+} from "./compression";
 import {
   type GatewayDiscoveryError,
   GatewayFatalClose,
   GatewaySendError,
   GatewaySocketError,
+  type GatewayZombieConnection,
 } from "./error";
 import { Heartbeat } from "./heartbeat";
 import { ShardStateStore, type ShardSession } from "./state-store";
@@ -45,6 +54,29 @@ class Reconnect extends Data.TaggedError("Reconnect")<{
   readonly resume: boolean;
   readonly invalidSession: boolean;
 }> {}
+
+export const ShardStatus = Schema.Literals([
+  "Connecting",
+  "Identifying",
+  "Resuming",
+  "Ready",
+  "Reconnecting",
+  "Closed",
+]);
+
+export type ShardStatus = typeof ShardStatus.Type;
+
+export interface ShardSnapshot {
+  readonly shardId: number;
+  readonly status: ShardStatus;
+  readonly latency: Option.Option<Duration.Duration>;
+  readonly sequence: Option.Option<number>;
+  readonly reconnectAttempts: number;
+}
+
+export interface ShardRestartOptions {
+  readonly resume?: boolean;
+}
 
 export interface ShardOptions {
   readonly id: number;
@@ -65,6 +97,15 @@ export interface ShardOptions {
 
 type SendFailure = GatewaySendError | GatewaySocketError;
 
+type DispatchFrame = Extract<GatewayFrame, { readonly op: typeof Op.Dispatch }>;
+
+type ConnectFailure =
+  | Reconnect
+  | GatewaySocketError
+  | GatewaySendError
+  | GatewayZombieConnection
+  | GatewayDiscoveryError;
+
 interface PendingCommand {
   readonly command: GatewayCommand;
   readonly reply: Deferred.Deferred<void, SendFailure>;
@@ -75,6 +116,9 @@ const OUTBOUND_WINDOW = 60_000;
 const encoder = new TextEncoder();
 const encodeOutbound = Schema.encodeEffect(GatewayOutboundJson);
 const decodeFrame = Schema.decodeEffect(GatewayFrameJson);
+
+const sequenceEquals = (a: Option.Option<number>, b: Option.Option<number>): boolean =>
+  Option.isSome(a) ? Option.isSome(b) && a.value === b.value : Option.isNone(b);
 
 const makeWriter = Effect.fnUntraced(function* (id: number, writer: Socket.Writer) {
   const lock = yield* Semaphore.make(1);
@@ -117,14 +161,45 @@ const makeWriter = Effect.fnUntraced(function* (id: number, writer: Socket.Write
 export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
   const store = yield* ShardStateStore;
   const transport = yield* GatewayTransport;
-  const supervisor = yield* FiberHandle.make<never, GatewayFatalClose | GatewayDiscoveryError>();
-  const started = yield* Deferred.make<void>();
   const id = options.id;
   const compression = options.compression ?? "none";
+
+  const snapshotRef = yield* SubscriptionRef.make<ShardSnapshot>({
+    shardId: id,
+    status: "Connecting",
+    latency: Option.none(),
+    sequence: Option.none(),
+    reconnectAttempts: 0,
+  });
+
+  const updateSnapshot = (update: (current: ShardSnapshot) => ShardSnapshot) =>
+    SubscriptionRef.update(snapshotRef, update);
+
+  const updateSnapshotSome = (update: (current: ShardSnapshot) => Option.Option<ShardSnapshot>) =>
+    SubscriptionRef.updateSome(snapshotRef, update);
+
+  let isShardClosed = false;
+
+  const markClosed = Effect.sync(() => {
+    isShardClosed = true;
+  }).pipe(
+    Effect.andThen(
+      updateSnapshotSome((current) =>
+        current.status === "Closed" ? Option.none() : Option.some({ ...current, status: "Closed" }),
+      ),
+    ),
+  );
+
+  yield* Effect.addFinalizer(() => markClosed);
+
+  const supervisor = yield* FiberHandle.make<never, GatewayFatalClose | GatewayDiscoveryError>();
+  const started = yield* Deferred.make<void>();
 
   let activeSend: Option.Option<(command: GatewayCommand) => Effect.Effect<void, SendFailure>> =
     Option.none();
 
+  let activeRestart: Option.Option<Deferred.Deferred<boolean>> = Option.none();
+  let pendingRestart: Option.Option<boolean> = Option.none();
   let failures = 0;
 
   const disconnected = () => new GatewaySendError({ shardId: id, reason: "Disconnected" });
@@ -136,9 +211,29 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
         Effect.annotateLogs({ shardId: id, eventName: error.eventName }),
       ));
 
+  const markReconnecting = (clearSequence: boolean) =>
+    updateSnapshot((current) => ({
+      ...current,
+      status: "Reconnecting",
+      sequence: clearSequence ? Option.none() : current.sequence,
+      reconnectAttempts: current.reconnectAttempts + 1,
+    }));
+
   const connect = (stored: Option.Option<ShardSession>) =>
     Effect.scoped(
       Effect.gen(function* () {
+        const initialSequence = Option.map(stored, (current) => current.sequence);
+
+        yield* updateSnapshotSome((current) =>
+          current.status === "Connecting" && sequenceEquals(current.sequence, initialSequence)
+            ? Option.none()
+            : Option.some({
+                ...current,
+                status: "Connecting",
+                sequence: initialSequence,
+              }),
+        );
+
         const url = formatGatewayUrl(
           Option.match(stored, {
             onNone: () => options.url,
@@ -158,6 +253,7 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
         const writer = yield* socket.writer;
         const write = yield* makeWriter(id, writer);
         const hello = yield* Deferred.make<number>();
+        const restartTrigger = yield* Deferred.make<boolean>();
         const commands = yield* Queue.dropping<PendingCommand>(128);
         const pendingReplies = new Set<PendingCommand["reply"]>();
         let isClosed = false;
@@ -173,6 +269,14 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
         const heartbeat = Heartbeat.make(
           id,
           Effect.suspend(() => write({ op: Op.Heartbeat, d: sequence })),
+          {
+            onAck: (metrics) =>
+              updateSnapshotSome((current) =>
+                Option.isSome(metrics.lastLatency)
+                  ? Option.some({ ...current, latency: metrics.lastLatency })
+                  : Option.none(),
+              ),
+          },
         );
 
         const send = (command: GatewayCommand) =>
@@ -202,6 +306,7 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
           Effect.gen(function* () {
             isClosed = true;
             activeSend = Option.none();
+            activeRestart = Option.none();
             const error = disconnected();
 
             for (const reply of pendingReplies) yield* Deferred.fail(reply, error);
@@ -210,86 +315,123 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
           }),
         );
 
+        activeRestart = Option.some(restartTrigger);
+
+        if (Option.isSome(pendingRestart)) {
+          const resume = pendingRestart.value;
+          pendingRestart = Option.none();
+          yield* Deferred.succeed(restartTrigger, resume);
+        }
+
+        const handleDispatch = (payload: DispatchFrame) =>
+          Effect.gen(function* () {
+            const nextSequence = payload.s;
+            sequence = nextSequence;
+            session = Option.map(session, (current) => ({
+              sessionId: current.sessionId,
+              resumeUrl: current.resumeUrl,
+              sequence: nextSequence,
+            }));
+
+            if (Option.isSome(session)) {
+              yield* store.set(id, session.value);
+            }
+
+            const event = yield* decodeGatewayEvent(payload.t, payload.d).pipe(
+              Effect.tapError(reportDecodeError),
+              Effect.option,
+            );
+
+            if (Option.isNone(event)) {
+              yield* updateSnapshot((current) => ({
+                ...current,
+                sequence: Option.some(nextSequence),
+              }));
+
+              return;
+            }
+
+            if (Predicate.isTagged(event.value, "Ready")) {
+              const nextSession: ShardSession = {
+                sessionId: event.value.data.sessionId,
+                resumeUrl: event.value.data.resumeGatewayUrl,
+                sequence: nextSequence,
+              };
+
+              session = Option.some(nextSession);
+              yield* store.set(id, nextSession);
+            }
+
+            const isReadyOrResumed =
+              Predicate.isTagged(event.value, "Ready") ||
+              (Predicate.isTagged(event.value, "Resumed") && Option.isSome(session));
+
+            if (isReadyOrResumed) {
+              failures = 0;
+              activeSend = Option.some(send);
+              yield* updateSnapshot((current) => ({
+                ...current,
+                status: "Ready",
+                sequence: Option.some(nextSequence),
+                reconnectAttempts: 0,
+              }));
+            } else {
+              yield* updateSnapshot((current) => ({
+                ...current,
+                sequence: Option.some(nextSequence),
+              }));
+            }
+
+            yield* options.onEvent(event.value);
+          });
+
+        const handleFrame = (frame: GatewayTransportFrame) =>
+          Effect.gen(function* () {
+            const text = yield* decompressor
+              .decode(frame)
+              .pipe(Effect.mapError((cause) => new GatewaySocketError({ cause })));
+
+            if (Option.isNone(text)) return;
+
+            const decoded = yield* decodeFrame(text.value).pipe(Effect.option);
+
+            if (Option.isNone(decoded)) {
+              yield* Effect.logWarning("Invalid Discord Gateway frame").pipe(
+                Effect.annotateLogs({ shardId: id }),
+              );
+
+              return;
+            }
+
+            const payload = decoded.value;
+
+            switch (payload.op) {
+              case Op.Hello:
+                heartbeatInterval = payload.d.heartbeatInterval;
+                yield* Deferred.succeed(hello, heartbeatInterval);
+                break;
+              case Op.Heartbeat:
+                yield* heartbeat.beat;
+                break;
+              case Op.HeartbeatAck:
+                yield* heartbeat.ack;
+                break;
+              case Op.Reconnect:
+                return yield* new Reconnect({ resume: true, invalidSession: false });
+              case Op.InvalidSession:
+                return yield* new Reconnect({ resume: payload.d, invalidSession: true });
+              case Op.Dispatch:
+                yield* handleDispatch(payload);
+                break;
+            }
+          });
+
         const read = Effect.gen(function* () {
           while (true) {
             const frames = yield* reader.pull.pipe(Effect.mapError(socketError));
 
             for (const frame of frames) {
-              const text = yield* decompressor
-                .decode(frame)
-                .pipe(Effect.mapError((cause) => new GatewaySocketError({ cause })));
-
-              if (Option.isNone(text)) continue;
-
-              const decoded = yield* decodeFrame(text.value).pipe(Effect.option);
-
-              if (Option.isNone(decoded)) {
-                yield* Effect.logWarning("Invalid Discord Gateway frame").pipe(
-                  Effect.annotateLogs({ shardId: id }),
-                );
-                continue;
-              }
-
-              const payload = decoded.value;
-
-              switch (payload.op) {
-                case Op.Hello:
-                  heartbeatInterval = payload.d.heartbeatInterval;
-                  yield* Deferred.succeed(hello, heartbeatInterval);
-                  break;
-                case Op.Heartbeat:
-                  yield* heartbeat.beat;
-                  break;
-                case Op.HeartbeatAck:
-                  yield* heartbeat.ack;
-                  break;
-                case Op.Reconnect:
-                  return yield* new Reconnect({ resume: true, invalidSession: false });
-                case Op.InvalidSession:
-                  return yield* new Reconnect({ resume: payload.d, invalidSession: true });
-                case Op.Dispatch: {
-                  const nextSequence = payload.s;
-                  sequence = nextSequence;
-                  session = Option.map(session, (current) => ({
-                    sessionId: current.sessionId,
-                    resumeUrl: current.resumeUrl,
-                    sequence: nextSequence,
-                  }));
-
-                  if (Option.isSome(session)) {
-                    yield* store.set(id, session.value);
-                  }
-
-                  const event = yield* decodeGatewayEvent(payload.t, payload.d).pipe(
-                    Effect.tapError(reportDecodeError),
-                    Effect.option,
-                  );
-
-                  if (Option.isNone(event)) break;
-
-                  if (Predicate.isTagged(event.value, "Ready")) {
-                    const nextSession: ShardSession = {
-                      sessionId: event.value.data.sessionId,
-                      resumeUrl: event.value.data.resumeGatewayUrl,
-                      sequence: nextSequence,
-                    };
-
-                    session = Option.some(nextSession);
-                    yield* store.set(id, nextSession);
-                  }
-
-                  if (
-                    Predicate.isTagged(event.value, "Ready") ||
-                    (Predicate.isTagged(event.value, "Resumed") && Option.isSome(session))
-                  ) {
-                    failures = 0;
-                    activeSend = Option.some(send);
-                  }
-
-                  yield* options.onEvent(event.value);
-                  break;
-                }
-              }
+              yield* handleFrame(frame);
             }
           }
         });
@@ -307,37 +449,45 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
             Effect.gen(function* () {
               yield* Option.match(stored, {
                 onSome: (current) =>
-                  write({
-                    op: Op.Resume,
-                    d: {
-                      token: options.token,
-                      sessionId: current.sessionId,
-                      sequence: current.sequence,
-                    },
-                  }),
-                onNone: () =>
-                  options.identify(
-                    write({
-                      op: Op.Identify,
-                      d: {
-                        token: options.token,
-                        properties: {
-                          os: typeof process !== "undefined" ? process.platform : "unknown",
-                          browser: "effecord",
-                          device: "effecord",
+                  updateSnapshot((snapshot) => ({ ...snapshot, status: "Resuming" })).pipe(
+                    Effect.andThen(
+                      write({
+                        op: Op.Resume,
+                        d: {
+                          token: options.token,
+                          sessionId: current.sessionId,
+                          sequence: current.sequence,
                         },
-                        intents: options.intents,
-                        shard: [id, options.count],
-                        ...Option.match(Option.fromUndefinedOr(options.largeThreshold), {
-                          onNone: () => ({}),
-                          onSome: (largeThreshold) => ({ largeThreshold }),
+                      }),
+                    ),
+                  ),
+                onNone: () =>
+                  updateSnapshot((snapshot) => ({ ...snapshot, status: "Identifying" })).pipe(
+                    Effect.andThen(
+                      options.identify(
+                        write({
+                          op: Op.Identify,
+                          d: {
+                            token: options.token,
+                            properties: {
+                              os: typeof process !== "undefined" ? process.platform : "unknown",
+                              browser: "effecord",
+                              device: "effecord",
+                            },
+                            intents: options.intents,
+                            shard: [id, options.count],
+                            ...Option.match(Option.fromUndefinedOr(options.largeThreshold), {
+                              onNone: () => ({}),
+                              onSome: (largeThreshold) => ({ largeThreshold }),
+                            }),
+                            ...Option.match(Option.fromUndefinedOr(options.presence), {
+                              onNone: () => ({}),
+                              onSome: (presence) => ({ presence }),
+                            }),
+                          },
                         }),
-                        ...Option.match(Option.fromUndefinedOr(options.presence), {
-                          onNone: () => ({}),
-                          onSome: (presence) => ({ presence }),
-                        }),
-                      },
-                    }),
+                      ),
+                    ),
                   ),
               });
 
@@ -381,11 +531,16 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
           }),
         );
 
+        const awaitRestart = Deferred.await(restartTrigger).pipe(
+          Effect.flatMap((resume) => Effect.fail(new Reconnect({ resume, invalidSession: false }))),
+        );
+
         return yield* Effect.raceAllFirst([
           read,
           waitForHello.pipe(Effect.flatMap(heartbeat.run)),
           handshake,
           applicationWrites,
+          awaitRestart,
         ]).pipe(
           Effect.tapError((error) =>
             Predicate.isTagged(error, "GatewaySocketError") &&
@@ -410,59 +565,93 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
     Effect.flatMap((sample) => Effect.sleep(Math.floor(1_000 + sample * 4_000))),
   );
 
+  const handleFailure = (error: ConnectFailure) =>
+    Match.value(error).pipe(
+      Match.tagsExhaustive({
+        GatewayDiscoveryError: (discoveryError) => Effect.fail(discoveryError),
+        Reconnect: (reconnect) =>
+          Effect.gen(function* () {
+            if (!reconnect.resume) yield* store.clear(id);
+
+            yield* markReconnecting(!reconnect.resume);
+
+            if (reconnect.invalidSession) {
+              yield* sleepReidentifyDelay;
+
+              return;
+            }
+
+            if (failures === 0) {
+              failures++;
+
+              return;
+            }
+
+            yield* sleepBackoff;
+          }),
+        GatewaySocketError: (socketFailure) =>
+          Option.match(Option.fromUndefinedOr(socketFailure.closeCode), {
+            onNone: () => markReconnecting(false).pipe(Effect.andThen(sleepBackoff)),
+            onSome: (closeCode) =>
+              Match.value(classifyCloseCode(closeCode)).pipe(
+                Match.tagsExhaustive({
+                  Fatal: (fatal) =>
+                    Effect.fail(
+                      new GatewayFatalClose({
+                        shardId: id,
+                        code: fatal.code,
+                        reason: fatal.reason,
+                      }),
+                    ),
+                  Reidentify: () =>
+                    store
+                      .clear(id)
+                      .pipe(
+                        Effect.andThen(markReconnecting(true)),
+                        Effect.andThen(sleepReidentifyDelay),
+                      ),
+                  Resume: () => markReconnecting(false).pipe(Effect.andThen(sleepBackoff)),
+                }),
+              ),
+          }),
+        GatewaySendError: () => markReconnecting(false).pipe(Effect.andThen(sleepBackoff)),
+        GatewayZombieConnection: () => markReconnecting(false).pipe(Effect.andThen(sleepBackoff)),
+      }),
+    );
+
   const run = Effect.gen(function* () {
     while (true) {
       const stored = yield* store.get(id);
       const error = yield* Effect.flip(connect(stored));
 
-      yield* Match.value(error).pipe(
-        Match.tagsExhaustive({
-          GatewayDiscoveryError: (discoveryError) => Effect.fail(discoveryError),
-          Reconnect: (reconnect) =>
-            Effect.gen(function* () {
-              if (!reconnect.resume) yield* store.clear(id);
-
-              if (reconnect.invalidSession) {
-                yield* sleepReidentifyDelay;
-
-                return;
-              }
-
-              if (failures === 0) {
-                failures++;
-
-                return;
-              }
-
-              yield* sleepBackoff;
-            }),
-          GatewaySocketError: (socketFailure) =>
-            Option.match(Option.fromUndefinedOr(socketFailure.closeCode), {
-              onNone: () => sleepBackoff,
-              onSome: (closeCode) =>
-                Match.value(classifyCloseCode(closeCode)).pipe(
-                  Match.tagsExhaustive({
-                    Fatal: (fatal) =>
-                      Effect.fail(
-                        new GatewayFatalClose({
-                          shardId: id,
-                          code: fatal.code,
-                          reason: fatal.reason,
-                        }),
-                      ),
-                    Reidentify: () => store.clear(id).pipe(Effect.andThen(sleepReidentifyDelay)),
-                    Resume: () => sleepBackoff,
-                  }),
-                ),
-            }),
-          GatewaySendError: () => sleepBackoff,
-          GatewayZombieConnection: () => sleepBackoff,
-        }),
-      );
+      yield* handleFailure(error);
     }
   });
 
-  yield* FiberHandle.run(supervisor, (options.startAfter ?? Effect.void).pipe(Effect.andThen(run)));
+  const restart = (restartOptions?: ShardRestartOptions) =>
+    Effect.suspend(() => {
+      if (isShardClosed) return Effect.void;
+
+      const resume = restartOptions?.resume ?? true;
+
+      return Option.match(activeRestart, {
+        onSome: (trigger) => Deferred.succeed(trigger, resume).pipe(Effect.asVoid),
+        onNone: () =>
+          Effect.sync(() => {
+            pendingRestart = Option.some(
+              Option.match(pendingRestart, {
+                onNone: () => resume,
+                onSome: (previous) => previous && resume,
+              }),
+            );
+          }),
+      });
+    });
+
+  yield* FiberHandle.run(
+    supervisor,
+    (options.startAfter ?? Effect.void).pipe(Effect.andThen(run), Effect.ensuring(markClosed)),
+  );
 
   return {
     send: (command: GatewayCommand) =>
@@ -472,6 +661,11 @@ export const startShard = Effect.fnUntraced(function* (options: ShardOptions) {
           onSome: (deliver) => deliver(command),
         }),
       ),
+    snapshot: SubscriptionRef.get(snapshotRef),
+    changes: SubscriptionRef.changes(snapshotRef).pipe(
+      Stream.takeUntil((current) => current.status === "Closed"),
+    ),
+    restart,
     started: Deferred.await(started),
     awaitFailure: FiberHandle.join(supervisor),
   };

@@ -1,11 +1,16 @@
 import { Context, Effect, Layer } from "effect";
 
 import { GuildChunker } from "./chunk";
-import { GatewayEventBus, GatewaySharder, type GatewayDispatch } from "./sharder";
+import {
+  GatewayEventBus,
+  GatewaySharder,
+  type GatewayDispatch,
+  type UpdateVoiceStateInput,
+} from "./sharder";
 import { MemoryShardStateStore } from "./state-store";
 import { GatewayTransport } from "./transport";
 
-export type { GatewayDispatch };
+export type { GatewayDispatch, UpdateVoiceStateInput };
 
 const makeGateway = Effect.gen(function* () {
   const bus = yield* GatewayEventBus;
