@@ -206,6 +206,29 @@ describe("layout and content components", () => {
     expect(thumbnail.spoiler).toBe(true);
     expectTypeOf<ThumbnailComponent["description"]>().toEqualTypeOf<string | null | undefined>();
   });
+
+  test("decodes and roundtrips nullable UnfurledMediaItem metadata on FileComponent", () => {
+    const wire = {
+      type: 13,
+      name: "source.tex",
+      size: 54,
+      file: {
+        url: "attachment://source.tex",
+        proxy_url: null,
+        height: null,
+        width: null,
+        placeholder: null,
+        placeholder_version: null,
+        content_type: null,
+        content_scan_metadata: null,
+      },
+    } as const;
+
+    const decoded = Schema.decodeSync(FileComponent)(wire);
+    expect(decoded.file.placeholder).toBeNull();
+    expect(decoded.file.contentType).toBeNull();
+    expect(Schema.encodeSync(FileComponent)(decoded)).toEqual(wire);
+  });
 });
 
 describe("modal components", () => {

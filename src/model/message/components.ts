@@ -397,14 +397,14 @@ export type ContentScanMetadata = typeof ContentScanMetadata.Type;
 
 export const UnfurledMediaItem = Schema.Struct({
   url: Schema.String,
-  proxyUrl: Schema.optionalKey(Schema.String),
+  proxyUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
   height: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   width: Schema.optionalKey(Schema.NullOr(Schema.Int)),
-  placeholder: Schema.optionalKey(Schema.String),
-  placeholderVersion: Schema.optionalKey(Schema.Int),
-  contentType: Schema.optionalKey(Schema.String),
+  placeholder: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  placeholderVersion: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+  contentType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   flags: Schema.optionalKey(UnfurledMediaFlags),
-  contentScanMetadata: Schema.optionalKey(ContentScanMetadata),
+  contentScanMetadata: Schema.optionalKey(Schema.NullOr(ContentScanMetadata)),
   attachmentId: Schema.optionalKey(AttachmentId),
 }).pipe(
   Schema.encodeKeys({

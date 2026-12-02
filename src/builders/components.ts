@@ -1237,14 +1237,14 @@ export type MediaInput = string | UnfurledMediaItem;
  */
 export interface UnfurledMediaOptions {
   readonly url: string;
-  readonly proxyUrl?: string;
+  readonly proxyUrl?: string | null;
   readonly height?: number | null;
   readonly width?: number | null;
-  readonly placeholder?: string;
-  readonly placeholderVersion?: number;
-  readonly contentType?: string;
+  readonly placeholder?: string | null;
+  readonly placeholderVersion?: number | null;
+  readonly contentType?: string | null;
   readonly flags?: UnfurledMediaFlags;
-  readonly contentScanMetadata?: ContentScanMetadata;
+  readonly contentScanMetadata?: ContentScanMetadata | null;
   readonly attachmentId?: AttachmentId;
 }
 
