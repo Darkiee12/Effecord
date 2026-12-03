@@ -23,9 +23,14 @@ import {
   type ChatInputCommandInteractionData,
   type IntegerCommandInteractionOption,
   type Interaction,
+  interactionAppPermissions,
   InteractionCallbackType,
+  interactionContext,
   InteractionContextType,
+  interactionOwners,
   InteractionType,
+  interactionUser,
+  isPrivateContext,
   type MessageComponentInteraction,
   type MessageComponentInteractionData,
   type ModalSubmitInteraction,
@@ -34,6 +39,7 @@ import {
   type StringCommandInteractionOption,
 } from "#model/interaction";
 import { type AttachmentId, ComponentType, type Message } from "#model/message";
+import type { PermissionFlag, PermissionFlags } from "#model/permission";
 import type { RoleId } from "#model/role";
 import type { User, UserId } from "#model/user";
 import {
@@ -41,6 +47,7 @@ import {
   type CreateInteractionResponseBody,
   DiscordRest,
 } from "#rest";
+import { appCan, appCanAll } from "#util/permissions";
 import { ModalFields } from "./modal-fields";
 import { type InteractionHandlerOutput, isDeferredInteractionResponse } from "./response";
 import {
@@ -94,9 +101,20 @@ export interface ResolvedSubcommand {
 }
 
 /**
+ * Interaction context metadata and app-permission helpers attached uniformly to router handler contexts.
+ */
+export interface InteractionAccessContext {
+  readonly context: Option.Option<InteractionContextType>;
+  readonly appPermissions: Option.Option<PermissionFlags>;
+  readonly isPrivate: boolean;
+  readonly appCan: (permission: PermissionFlag) => boolean;
+  readonly appCanAll: (permissions: ReadonlyArray<PermissionFlag>) => boolean;
+}
+
+/**
  * Context delivered to a `Command.guild` handler once guild install, guild ID, member, user, and channel are verified.
  */
-export interface GuildCommandContext {
+export interface GuildCommandContext extends InteractionAccessContext {
   readonly interaction: ApplicationCommandInteraction;
   readonly data: ApplicationCommandInteractionData;
   readonly guildId: GuildId;
@@ -108,7 +126,7 @@ export interface GuildCommandContext {
 /**
  * Context delivered to a `Command.dm` handler once `BotDm` context, user, and `DMChannel` are verified.
  */
-export interface DmCommandContext {
+export interface DmCommandContext extends InteractionAccessContext {
   readonly interaction: ApplicationCommandInteraction;
   readonly data: ApplicationCommandInteractionData;
   readonly user: User;
@@ -118,7 +136,7 @@ export interface DmCommandContext {
 /**
  * Context delivered to a `Command.global` handler with optional guild, member, and channel bindings.
  */
-export interface GlobalCommandContext {
+export interface GlobalCommandContext extends InteractionAccessContext {
   readonly interaction: ApplicationCommandInteraction;
   readonly data: ApplicationCommandInteractionData;
   readonly user: User;
@@ -130,7 +148,7 @@ export interface GlobalCommandContext {
 /**
  * Context delivered to a `Component.button` handler.
  */
-export interface ButtonComponentContext {
+export interface ButtonComponentContext extends InteractionAccessContext {
   readonly interaction: MessageComponentInteraction;
   readonly data: ButtonComponentInteractionData;
   readonly message: Message;
@@ -143,7 +161,7 @@ export interface ButtonComponentContext {
 /**
  * Context delivered to a `Component.select` handler.
  */
-export interface SelectComponentContext {
+export interface SelectComponentContext extends InteractionAccessContext {
   readonly interaction: MessageComponentInteraction;
   readonly data: SelectComponentInteractionData;
   readonly message: Message;
@@ -156,7 +174,7 @@ export interface SelectComponentContext {
 /**
  * Context delivered to a `Modal.submit` handler.
  */
-export interface ModalSubmitContext {
+export interface ModalSubmitContext extends InteractionAccessContext {
   readonly interaction: ModalSubmitInteraction;
   readonly data: ModalSubmitInteractionData;
   readonly fields: ModalFields;
@@ -170,7 +188,7 @@ export interface ModalSubmitContext {
 /**
  * Context delivered to an `Autocomplete.handle` handler.
  */
-export interface AutocompleteContext {
+export interface AutocompleteContext extends InteractionAccessContext {
   readonly interaction: ApplicationCommandAutocompleteInteraction;
   readonly data: ChatInputCommandInteractionData;
   readonly focused: Option.Option<FocusedCommandOption>;
@@ -243,19 +261,18 @@ export interface AutocompleteRoute<out E = never, out R = never> {
   ) => Effect.Effect<CreateInteractionResponseBody, E, R>;
 }
 
+export { interactionUser } from "#model/interaction";
+
 /**
- * Extract the invoking `User` from `member.user` in guild interactions or top-level `user` in DM/user-installed interactions.
+ * Build the shared `InteractionAccessContext` (`context`, `appPermissions`, `isPrivate`, `appCan`, `appCanAll`) for an interaction.
  */
-export const interactionUser = (interaction: Interaction): Option.Option<User> =>
-  Match.value(interaction).pipe(
-    Match.when({ type: InteractionType.enums.Ping }, () => Option.none<User>()),
-    Match.orElse((withContext) =>
-      Option.fromUndefinedOr(withContext.member).pipe(
-        Option.flatMap((member) => Option.fromUndefinedOr(member.user)),
-        Option.orElse(() => Option.fromUndefinedOr(withContext.user)),
-      ),
-    ),
-  );
+export const buildAccessContext = (interaction: Interaction): InteractionAccessContext => ({
+  context: interactionContext(interaction),
+  appPermissions: interactionAppPermissions(interaction),
+  isPrivate: isPrivateContext(interaction),
+  appCan: (permission) => appCan(interaction, permission),
+  appCanAll: (permissions) => appCanAll(interaction, permissions),
+});
 
 const matchesString = (matcher: StringMatcher, value: string): boolean =>
   Predicate.isString(matcher) ? matcher === value : matcher(value);
@@ -480,11 +497,8 @@ const failCommandContext = (
   );
 
 const hasGuildInstall = (interaction: ApplicationCommandInteraction): boolean =>
-  Option.match(Option.fromUndefinedOr(interaction.authorizingIntegrationOwners), {
-    onNone: () => true,
-    onSome: (owners) =>
-      Option.exists(Option.fromUndefinedOr(owners["0"]), (owner) => owner !== "0"),
-  });
+  Option.isNone(Option.fromUndefinedOr(interaction.authorizingIntegrationOwners)) ||
+  Option.exists(interactionOwners(interaction).guildInstall, Option.isSome);
 
 const hasExpectedContext = (
   interaction: ApplicationCommandInteraction,
@@ -540,6 +554,7 @@ export const Command = {
       }
 
       return options.handler({
+        ...buildAccessContext(interaction),
         interaction,
         data: interaction.data,
         guildId: guildId.value,
@@ -579,6 +594,7 @@ export const Command = {
       }
 
       return options.handler({
+        ...buildAccessContext(interaction),
         interaction,
         data: interaction.data,
         user: user.value,
@@ -603,6 +619,7 @@ export const Command = {
       }
 
       return options.handler({
+        ...buildAccessContext(interaction),
         interaction,
         data: interaction.data,
         user: user.value,
@@ -618,6 +635,7 @@ const buildMessageComponentContext = <Data extends MessageComponentInteractionDa
   interaction: MessageComponentInteraction,
   data: Data,
 ) => ({
+  ...buildAccessContext(interaction),
   interaction,
   data,
   message: interaction.message,
@@ -681,6 +699,7 @@ export const Modal = {
     matches: (interaction) => matchesString(match, interaction.data.customId),
     handle: (interaction) =>
       handler({
+        ...buildAccessContext(interaction),
         interaction,
         data: interaction.data,
         fields: ModalFields.from(interaction),
@@ -704,6 +723,7 @@ export const Autocomplete = {
     matches: (interaction) => matchesString(match, interaction.data.name),
     handle: (interaction) =>
       handler({
+        ...buildAccessContext(interaction),
         interaction,
         data: interaction.data,
         focused: getFocusedOption(interaction.data),

@@ -22,6 +22,10 @@ import {
   Autocomplete,
   Command,
   Component,
+  MessageCommand,
+  Modal,
+  SlashCommand,
+  UserCommand,
   getAttachmentOption,
   getBoolOption,
   getChannelOption,
@@ -38,7 +42,6 @@ import {
   InteractionResponse,
   InteractionRouter,
   interactionUser,
-  Modal,
   type SelectComponentInteractionData,
 } from "#interactions";
 import { ApplicationId, ApplicationIntegrationType } from "#model/application";
@@ -55,6 +58,7 @@ import {
   type ModalSubmitInteractionData,
 } from "#model/interaction";
 import { AttachmentId } from "#model/message";
+import { Permission, type PermissionFlags } from "#model/permission";
 import { RoleId } from "#model/role";
 import { type User, UserId } from "#model/user";
 import { DISCORD_API_URL, DiscordRest } from "#rest";
@@ -1348,5 +1352,291 @@ describe("Command context narrowing and router dispatch", () => {
     }
 
     expect(recordedReasons).toEqual([Option.some("false positive")]);
+  });
+
+  test("attaches context, appPermissions, isPrivate, appCan, and appCanAll uniformly across all router contexts", async () => {
+    const guildPerms = Permission.of("SendMessages", "EmbedLinks");
+    const adminPerms = Permission.of("Administrator");
+
+    const observed: Record<
+      string,
+      {
+        readonly context: Option.Option<InteractionContextType>;
+        readonly appPermissions: Option.Option<PermissionFlags>;
+        readonly isPrivate: boolean;
+        readonly canSend: boolean;
+        readonly canManage: boolean;
+        readonly canSendAndEmbed: boolean;
+        readonly canSendAndManage: boolean;
+      }
+    > = {};
+
+    const recordAccess = (
+      key: string,
+      ctx: {
+        readonly context: Option.Option<InteractionContextType>;
+        readonly appPermissions: Option.Option<PermissionFlags>;
+        readonly isPrivate: boolean;
+        readonly appCan: (permission: Parameters<typeof guildPerms.has>[0]) => boolean;
+        readonly appCanAll: (
+          permissions: ReadonlyArray<Parameters<typeof guildPerms.has>[0]>,
+        ) => boolean;
+      },
+    ) => {
+      observed[key] = {
+        context: ctx.context,
+        appPermissions: ctx.appPermissions,
+        isPrivate: ctx.isPrivate,
+        canSend: ctx.appCan("SendMessages"),
+        canManage: ctx.appCan("ManageMessages"),
+        canSendAndEmbed: ctx.appCanAll(["SendMessages", "EmbedLinks"]),
+        canSendAndManage: ctx.appCanAll(["SendMessages", "ManageMessages"]),
+      };
+    };
+
+    const slashGuild = SlashCommand.guild("slash-access", "Slash guild")
+      .string("query", "Query", {
+        autocomplete: (ctx) => {
+          expectTypeOf(ctx.context).toEqualTypeOf<Option.Option<InteractionContextType>>();
+          expectTypeOf(ctx.appPermissions).toEqualTypeOf<Option.Option<PermissionFlags>>();
+          expectTypeOf(ctx.isPrivate).toEqualTypeOf<boolean>();
+          recordAccess("slash-inline-auto", ctx);
+
+          return Effect.succeed([{ name: ctx.value, value: String(ctx.value) }]);
+        },
+      })
+      .handle((ctx) => {
+        recordAccess("slash-guild", ctx);
+
+        return Effect.succeed({
+          type: InteractionCallbackType.enums.ChannelMessageWithSource,
+          data: { content: "ok" },
+        });
+      });
+
+    const userGlobal = UserCommand.global("user-access").handle((ctx) => {
+      recordAccess("user-global", ctx);
+
+      return Effect.succeed({
+        type: InteractionCallbackType.enums.ChannelMessageWithSource,
+        data: { content: "ok" },
+      });
+    });
+
+    const messageDm = MessageCommand.dm("msg-access").handle((ctx) => {
+      recordAccess("message-dm", ctx);
+
+      return Effect.succeed({
+        type: InteractionCallbackType.enums.ChannelMessageWithSource,
+        data: { content: "ok" },
+      });
+    });
+
+    const router = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "cmd-guild", description: "Guild command" },
+          handler: (ctx) => {
+            expectTypeOf(ctx.context).toEqualTypeOf<Option.Option<InteractionContextType>>();
+            expectTypeOf(ctx.appPermissions).toEqualTypeOf<Option.Option<PermissionFlags>>();
+            expectTypeOf(ctx.isPrivate).toEqualTypeOf<boolean>();
+            recordAccess("cmd-guild", ctx);
+
+            return Effect.succeed({ type: InteractionCallbackType.enums.Pong });
+          },
+        }),
+        Command.dm({
+          definition: { name: "cmd-dm", description: "DM command" },
+          handler: (ctx) => {
+            recordAccess("cmd-dm", ctx);
+
+            return Effect.succeed({ type: InteractionCallbackType.enums.Pong });
+          },
+        }),
+        Command.global({
+          definition: { name: "cmd-global", description: "Global command" },
+          handler: (ctx) => {
+            recordAccess("cmd-global", ctx);
+
+            return Effect.succeed({ type: InteractionCallbackType.enums.Pong });
+          },
+        }),
+        slashGuild,
+        userGlobal,
+        messageDm,
+      ],
+      components: [
+        Component.button("access-btn", (ctx) => {
+          recordAccess("button", ctx);
+
+          return Effect.succeed({ type: InteractionCallbackType.enums.Pong });
+        }),
+        Component.select("access-sel", (ctx) => {
+          recordAccess("select", ctx);
+
+          return Effect.succeed({ type: InteractionCallbackType.enums.Pong });
+        }),
+      ],
+      modals: [
+        Modal.submit("access-modal", (ctx) => {
+          recordAccess("modal", ctx);
+
+          return Effect.succeed({ type: InteractionCallbackType.enums.Pong });
+        }),
+      ],
+      autocompletes: [
+        Autocomplete.handle("access-auto", (ctx) => {
+          recordAccess("autocomplete", ctx);
+
+          return Effect.succeed({
+            type: InteractionCallbackType.enums.ApplicationCommandAutocompleteResult,
+            data: { choices: [] },
+          });
+        }),
+      ],
+    });
+
+    await Effect.runPromise(
+      Effect.all([
+        router.dispatch(
+          decodeInteraction(
+            guildCommandWire("cmd-guild", [], { app_permissions: guildPerms.toString() }),
+          ),
+        ),
+        router.dispatch(decodeInteraction(dmCommandWire("cmd-dm"))),
+        router.dispatch(
+          decodeInteraction(
+            guildCommandWire("cmd-global", [], {
+              context: InteractionContextType.enums.Guild,
+              app_permissions: adminPerms.toString(),
+            }),
+          ),
+        ),
+        router.dispatch(
+          decodeInteraction(
+            guildCommandWire("slash-access", [{ type: 3, name: "query", value: "hi" }], {
+              app_permissions: guildPerms.toString(),
+            }),
+          ),
+        ),
+        router.dispatch(
+          decodeInteraction({
+            ...autocompleteWire("slash-access", [
+              { type: 3, name: "query", value: "hi", focused: true },
+            ]),
+            context: InteractionContextType.enums.PrivateChannel,
+          }),
+        ),
+        router.dispatch(
+          decodeInteraction({
+            id: "900000000000000010",
+            application_id: "920000000000000001",
+            type: 2,
+            token: "ctx-user-token",
+            version: 1,
+            user: userWire,
+            context: InteractionContextType.enums.PrivateChannel,
+            data: {
+              id: "910000000000000010",
+              name: "user-access",
+              type: 2,
+              target_id: userWire.id,
+              resolved: { users: { [userWire.id]: userWire } },
+            },
+          }),
+        ),
+        router.dispatch(
+          decodeInteraction({
+            ...dmCommandWire("msg-access"),
+            data: {
+              id: "910000000000000011",
+              name: "msg-access",
+              type: 3,
+              target_id: messageWire.id,
+              resolved: { messages: { [messageWire.id]: messageWire } },
+            },
+          }),
+        ),
+        router.dispatch(
+          decodeInteraction({
+            ...buttonWire("access-btn"),
+            context: InteractionContextType.enums.Guild,
+            app_permissions: guildPerms.toString(),
+          }),
+        ),
+        router.dispatch(
+          decodeInteraction({
+            ...stringSelectWire("access-sel", ["a"]),
+            context: InteractionContextType.enums.PrivateChannel,
+          }),
+        ),
+        router.dispatch(
+          decodeInteraction({
+            ...modalWire("access-modal", "ok"),
+            context: InteractionContextType.enums.BotDm,
+            app_permissions: Permission.of("SendMessages").toString(),
+          }),
+        ),
+        router.dispatch(
+          decodeInteraction({
+            ...autocompleteWire("access-auto", [{ type: 3, name: "q", value: "x", focused: true }]),
+            context: InteractionContextType.enums.Guild,
+            app_permissions: guildPerms.toString(),
+          }),
+        ),
+      ]),
+    );
+
+    expect(observed["cmd-guild"]).toEqual({
+      context: Option.some(InteractionContextType.enums.Guild),
+      appPermissions: Option.some(guildPerms),
+      isPrivate: false,
+      canSend: true,
+      canManage: false,
+      canSendAndEmbed: true,
+      canSendAndManage: false,
+    });
+    expect(observed["cmd-dm"]).toEqual({
+      context: Option.some(InteractionContextType.enums.BotDm),
+      appPermissions: Option.none(),
+      isPrivate: true,
+      canSend: true,
+      canManage: true,
+      canSendAndEmbed: true,
+      canSendAndManage: true,
+    });
+    expect(observed["cmd-global"]).toEqual({
+      context: Option.some(InteractionContextType.enums.Guild),
+      appPermissions: Option.some(adminPerms),
+      isPrivate: false,
+      canSend: true,
+      canManage: true,
+      canSendAndEmbed: true,
+      canSendAndManage: true,
+    });
+    expect(observed["slash-guild"]).toEqual(observed["cmd-guild"]);
+    expect(observed["slash-inline-auto"]).toEqual({
+      context: Option.some(InteractionContextType.enums.PrivateChannel),
+      appPermissions: Option.none(),
+      isPrivate: true,
+      canSend: true,
+      canManage: true,
+      canSendAndEmbed: true,
+      canSendAndManage: true,
+    });
+    expect(observed["user-global"]).toEqual(observed["slash-inline-auto"]);
+    expect(observed["message-dm"]).toEqual(observed["cmd-dm"]);
+    expect(observed["button"]).toEqual(observed["cmd-guild"]);
+    expect(observed["select"]).toEqual(observed["slash-inline-auto"]);
+    expect(observed["modal"]).toEqual({
+      context: Option.some(InteractionContextType.enums.BotDm),
+      appPermissions: Option.some(Permission.of("SendMessages")),
+      isPrivate: true,
+      canSend: true,
+      canManage: false,
+      canSendAndEmbed: false,
+      canSendAndManage: false,
+    });
+    expect(observed["autocomplete"]).toEqual(observed["cmd-guild"]);
   });
 });

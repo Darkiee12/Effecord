@@ -45,6 +45,7 @@ import type { User, UserId } from "#model/user";
 import type { CreateApplicationCommandBody, CreateInteractionResponseBody } from "#rest";
 import type { InteractionHandlerOutput } from "./response";
 import {
+  buildAccessContext,
   Command,
   type CommandRoute,
   type CommandScope,
@@ -54,6 +55,7 @@ import {
   type GuildCommandContext,
   getFocusedOption,
   getSubcommand,
+  type InteractionAccessContext,
   InteractionContextError,
   InteractionNotFoundError,
   interactionUser,
@@ -283,7 +285,7 @@ export type NumberFocusedOption = Extract<
  */
 export interface InlineAutocompleteContext<
   Focused extends FocusedCommandOption = FocusedCommandOption,
-> {
+> extends InteractionAccessContext {
   readonly interaction: ApplicationCommandAutocompleteInteraction;
   readonly data: ChatInputCommandInteractionData;
   readonly focused: Focused;
@@ -977,6 +979,7 @@ const buildInlineAutocompleteContext = <Focused extends FocusedCommandOption>(
   interaction: ApplicationCommandAutocompleteInteraction,
   focused: Focused,
 ): InlineAutocompleteContext<Focused> => ({
+  ...buildAccessContext(interaction),
   interaction,
   data: interaction.data,
   focused,

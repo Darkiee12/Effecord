@@ -8,7 +8,7 @@ import {
   GuildId,
   GuildPatch,
 } from "#model/guild";
-import { Interaction } from "#model/interaction";
+import { ContextualInteraction } from "#model/interaction";
 import { GatewayMessage, GatewayMessagePatch, MessageId } from "#model/message";
 import { Presence } from "#model/presence";
 import { Role, RoleId } from "#model/role";
@@ -99,7 +99,7 @@ const events = {
   VOICE_STATE_UPDATE: dispatch("VoiceStateUpdate", VoiceState),
   PRESENCE_UPDATE: dispatch("PresenceUpdate", Presence),
   USER_UPDATE: dispatch("UserUpdate", User),
-  INTERACTION_CREATE: dispatch("InteractionCreate", Interaction),
+  INTERACTION_CREATE: dispatch("InteractionCreate", ContextualInteraction),
   ...gatewayExtraEventDecoders,
 };
 

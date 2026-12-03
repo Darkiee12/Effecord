@@ -1,10 +1,54 @@
+export { ApplicationIntegrationType } from "#model/application";
+
 export { Channel, ChannelId, GatewayChannel } from "#model/channel";
 
 export { Guild, GuildId, GatewayGuild, GuildMember } from "#model/guild";
 
-export { ApplicationCommand, CommandId, Interaction, InteractionId } from "#model/interaction";
+export {
+  ApplicationCommand,
+  CommandId,
+  ContextualInteraction,
+  Interaction,
+  InteractionContextType,
+  InteractionId,
+  type InteractionOwners,
+  InteractionType,
+  interactionAppPermissions,
+  interactionChannel,
+  interactionChannelId,
+  interactionContext,
+  interactionGuildId,
+  interactionOwners,
+  interactionUser,
+  isAutocompleteInteraction,
+  isBotDmContext,
+  isCommandInteraction,
+  isComponentInteraction,
+  isContextualInteraction,
+  isGuildContext,
+  isGuildInstalled,
+  isModalSubmitInteraction,
+  isPingInteraction,
+  isPrivateChannelContext,
+  isPrivateContext,
+  isUserInstalled,
+} from "#model/interaction";
 
-export { Message, MessageId } from "#model/message";
+export {
+  Message,
+  MessageBitSet,
+  MessageFlag,
+  MessageFlags,
+  MessageId,
+  makeMessageFlags,
+} from "#model/message";
+
+export {
+  Permission,
+  type PermissionBitSet,
+  PermissionFlag,
+  PermissionFlags,
+} from "#model/permission";
 
 export { Role, RoleId } from "#model/role";
 

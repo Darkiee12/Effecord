@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Schema } from "effect";
 
 import { GuildId } from "#model/guild";
+import { Interaction, InteractionContextType } from "#model/interaction";
 import {
   Permission,
   PermissionFlags,
@@ -13,10 +14,20 @@ import { UserId } from "#model/user";
 import {
   ALL_PERMISSIONS,
   NONE_PERMISSIONS,
+  appCan,
+  appCanAll,
   computeBasePermissions,
   computeChannelPermissions,
   computeOverwrites,
+  hasEffectivePermission,
+  hasEffectivePermissions,
 } from "#util";
+import {
+  appCan as rootAppCan,
+  appCanAll as rootAppCanAll,
+  hasEffectivePermission as rootHasEffectivePermission,
+  hasEffectivePermissions as rootHasEffectivePermissions,
+} from "#index";
 
 const guildId = Schema.decodeSync(GuildId)("100000000000000001");
 const everyoneRoleId = Schema.decodeSync(RoleId)(String(guildId));
@@ -222,4 +233,112 @@ test("computeChannelPermissions lets member overwrite override role allows and w
   });
 
   expect(standalone.all(["ViewChannel", "SendMessages"])).toBe(true);
+});
+
+test("hasEffectivePermission and hasEffectivePermissions honor granted flags and Administrator bypass", () => {
+  expect(rootHasEffectivePermission).toBe(hasEffectivePermission);
+  expect(rootHasEffectivePermissions).toBe(hasEffectivePermissions);
+
+  const basic = Permission.of("SendMessages", "EmbedLinks");
+  expect(hasEffectivePermission(basic, "SendMessages")).toBe(true);
+  expect(hasEffectivePermission(basic, "ManageMessages")).toBe(false);
+  expect(hasEffectivePermissions(basic, ["SendMessages", "EmbedLinks"])).toBe(true);
+  expect(hasEffectivePermissions(basic, ["SendMessages", "ManageMessages"])).toBe(false);
+  expect(hasEffectivePermissions(NONE_PERMISSIONS, [])).toBe(true);
+
+  const adminOnly = Permission.of("Administrator");
+  expect(hasEffectivePermission(adminOnly, "BanMembers")).toBe(true);
+  expect(hasEffectivePermissions(adminOnly, ["BanMembers", "ManageGuild", "ModerateMembers"])).toBe(
+    true,
+  );
+});
+
+test("appCan and appCanAll handle guild, DM, private channel, Administrator, and missing flags", () => {
+  expect(rootAppCan).toBe(appCan);
+  expect(rootAppCanAll).toBe(appCanAll);
+
+  const decodeInteraction = Schema.decodeUnknownSync(Interaction);
+
+  const baseCommand = (overrides: Record<string, Schema.Json>) =>
+    decodeInteraction({
+      id: "900000000000000001",
+      application_id: "920000000000000001",
+      type: 2,
+      token: "perm-token",
+      version: 1,
+      data: { id: "910000000000000001", name: "perm", type: 1 },
+      ...overrides,
+    });
+
+  const guildWithSendEmbed = baseCommand({
+    guild_id: String(guildId),
+    context: InteractionContextType.enums.Guild,
+    app_permissions: Permission.of("SendMessages", "EmbedLinks").toString(),
+  });
+
+  expect(appCan(guildWithSendEmbed, "SendMessages")).toBe(true);
+  expect(appCan(guildWithSendEmbed, "ManageMessages")).toBe(false);
+  expect(appCanAll(guildWithSendEmbed, ["SendMessages", "EmbedLinks"])).toBe(true);
+  expect(appCanAll(guildWithSendEmbed, ["SendMessages", "ManageMessages"])).toBe(false);
+
+  const guildAdmin = baseCommand({
+    guild_id: String(guildId),
+    context: InteractionContextType.enums.Guild,
+    app_permissions: Permission.of("Administrator").toString(),
+  });
+
+  expect(appCan(guildAdmin, "KickMembers")).toBe(true);
+  expect(appCanAll(guildAdmin, ["KickMembers", "BanMembers"])).toBe(true);
+
+  const guildWithoutAppPermissions = baseCommand({
+    guild_id: String(guildId),
+    context: InteractionContextType.enums.Guild,
+  });
+
+  expect(appCan(guildWithoutAppPermissions, "SendMessages")).toBe(false);
+  expect(appCanAll(guildWithoutAppPermissions, ["SendMessages"])).toBe(false);
+  expect(appCanAll(guildWithoutAppPermissions, [])).toBe(true);
+
+  const dmWithoutAppPermissions = baseCommand({
+    context: InteractionContextType.enums.BotDm,
+  });
+
+  expect(appCan(dmWithoutAppPermissions, "SendMessages")).toBe(true);
+  expect(appCanAll(dmWithoutAppPermissions, ["SendMessages", "EmbedLinks"])).toBe(true);
+
+  const dmWithExplicitAppPermissions = baseCommand({
+    context: InteractionContextType.enums.BotDm,
+    app_permissions: Permission.of("SendMessages").toString(),
+  });
+
+  expect(appCan(dmWithExplicitAppPermissions, "SendMessages")).toBe(true);
+  expect(appCan(dmWithExplicitAppPermissions, "ManageRoles")).toBe(false);
+  expect(appCanAll(dmWithExplicitAppPermissions, ["SendMessages", "ManageRoles"])).toBe(false);
+
+  const privateChannelWithoutAppPermissions = baseCommand({
+    context: InteractionContextType.enums.PrivateChannel,
+  });
+
+  expect(appCan(privateChannelWithoutAppPermissions, "SendMessages")).toBe(true);
+  expect(appCanAll(privateChannelWithoutAppPermissions, ["SendMessages", "AttachFiles"])).toBe(
+    true,
+  );
+
+  const privateChannelZeroPermissions = baseCommand({
+    context: InteractionContextType.enums.PrivateChannel,
+    app_permissions: NONE_PERMISSIONS.toString(),
+  });
+
+  expect(appCan(privateChannelZeroPermissions, "SendMessages")).toBe(false);
+
+  const ping = decodeInteraction({
+    id: "900000000000000002",
+    application_id: "920000000000000001",
+    type: 1,
+    token: "ping-token",
+    version: 1,
+  });
+
+  expect(appCan(ping, "SendMessages")).toBe(false);
+  expect(appCanAll(ping, ["SendMessages"])).toBe(false);
 });

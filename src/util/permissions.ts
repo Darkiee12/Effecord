@@ -1,6 +1,7 @@
 import { HashMap, Option } from "effect";
 
 import type { GuildId } from "#model/guild";
+import { type Interaction, interactionAppPermissions, isPrivateContext } from "#model/interaction";
 import {
   Permission,
   type PermissionBitSet,
@@ -159,3 +160,42 @@ export const computeChannelPermissions = (input: ChannelPermissionsInput): Permi
 
   return computeOverwrites(basePermissions, input);
 };
+
+/**
+ * Check whether a permission bitset satisfies `permission`, treating `Administrator` as granting every flag.
+ */
+export const hasEffectivePermission = (
+  permissions: PermissionBitSet,
+  permission: PermissionFlag,
+): boolean => permissions.has("Administrator") || permissions.has(permission);
+
+/**
+ * Check whether a permission bitset satisfies every flag in `required`, treating `Administrator` as granting every flag.
+ */
+export const hasEffectivePermissions = (
+  permissions: PermissionBitSet,
+  required: ReadonlyArray<PermissionFlag>,
+): boolean => permissions.has("Administrator") || permissions.all(required);
+
+/**
+ * Check whether the application has `permission` in the interaction's context,
+ * honoring `Administrator` and falling back to `isPrivateContext` when `appPermissions` is omitted.
+ */
+export const appCan = (interaction: Interaction, permission: PermissionFlag): boolean =>
+  Option.match(interactionAppPermissions(interaction), {
+    onNone: () => isPrivateContext(interaction),
+    onSome: (appPermissions) => hasEffectivePermission(appPermissions, permission),
+  });
+
+/**
+ * Check whether the application has every flag in `required` in the interaction's context,
+ * honoring `Administrator` and falling back to `isPrivateContext` when `appPermissions` is omitted.
+ */
+export const appCanAll = (
+  interaction: Interaction,
+  required: ReadonlyArray<PermissionFlag>,
+): boolean =>
+  Option.match(interactionAppPermissions(interaction), {
+    onNone: () => required.length === 0 || isPrivateContext(interaction),
+    onSome: (appPermissions) => hasEffectivePermissions(appPermissions, required),
+  });

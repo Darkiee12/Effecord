@@ -6,4 +6,6 @@ export * from "./command";
 
 export * from "./interaction";
 
+export * from "./helpers";
+
 export * from "./callback";

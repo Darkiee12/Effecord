@@ -1,7 +1,7 @@
 import { Duration, Effect, Option, Predicate, Stream } from "effect";
 
 import { DiscordGateway } from "#gateway";
-import type { Interaction } from "#model/interaction";
+import type { ContextualInteraction } from "#model/interaction";
 import type { GatewayMessage as GatewayMessageSchema } from "#model/message";
 
 /**
@@ -69,7 +69,9 @@ const collectFromGateway = <A>(
     ),
   );
 
-const interactionStream = (gateway: DiscordGateway["Service"]): Stream.Stream<Interaction> =>
+const interactionStream = (
+  gateway: DiscordGateway["Service"],
+): Stream.Stream<ContextualInteraction> =>
   gateway.fromEvent("InteractionCreate").pipe(Stream.map((event) => event.data));
 
 const messageStream = (gateway: DiscordGateway["Service"]): Stream.Stream<GatewayMessage> =>
@@ -79,8 +81,8 @@ const messageStream = (gateway: DiscordGateway["Service"]): Stream.Stream<Gatewa
  * Stream incoming `InteractionCreate` payloads from `DiscordGateway`, optionally bounded by `filter`, `max`, and `timeout`.
  */
 export const collectInteractions = (
-  options: CollectorOptions<Interaction> = {},
-): Stream.Stream<Interaction, never, DiscordGateway> =>
+  options: CollectorOptions<ContextualInteraction> = {},
+): Stream.Stream<ContextualInteraction, never, DiscordGateway> =>
   collectFromGateway(
     interactionStream,
     Option.fromUndefinedOr(options.filter),
@@ -105,8 +107,8 @@ export const collectMessages = (
  * Wait for the next matching `InteractionCreate` payload, returning `Option.none()` if the timeout elapses first.
  */
 export const awaitInteraction = (
-  options: AwaitOptions<Interaction> = {},
-): Effect.Effect<Option.Option<Interaction>, never, DiscordGateway> =>
+  options: AwaitOptions<ContextualInteraction> = {},
+): Effect.Effect<Option.Option<ContextualInteraction>, never, DiscordGateway> =>
   collectFromGateway(
     interactionStream,
     Option.fromUndefinedOr(options.filter),
