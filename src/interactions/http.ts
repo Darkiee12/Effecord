@@ -185,7 +185,9 @@ const resolveWaitUntil = (
   optionsWaitUntil: ((promise: Promise<unknown>) => void) | undefined,
 ): Option.Option<(promise: Promise<unknown>) => void> =>
   Option.fromUndefinedOr(executionCtx).pipe(
-    Option.map((ctx) => ctx.waitUntil),
+    Option.map((ctx) => (promise: Promise<unknown>) => {
+      ctx.waitUntil(promise);
+    }),
     Option.orElse(() => Option.fromUndefinedOr(optionsWaitUntil)),
   );
 
@@ -240,7 +242,7 @@ const scheduleFollowup = <R>(
       Effect.context<R>().pipe(
         Effect.flatMap((ctx) =>
           Effect.sync(() => {
-            schedule(Effect.runPromiseWith(ctx)(followup));
+            schedule(Promise.resolve().then(() => Effect.runPromiseWith(ctx)(followup)));
           }),
         ),
       ),
@@ -278,7 +280,13 @@ const dispatchToResponse = <E, R>(
         return Effect.succeed(jsonErrorResponse("Invalid interaction context", 400));
       }
 
-      return Effect.succeed(jsonErrorResponse("Internal Server Error", 500));
+      return Effect.logError("Interaction HTTP dispatch failed", error).pipe(
+        Effect.annotateLogs({
+          interactionId: interaction.id,
+          interactionType: interaction.type,
+        }),
+        Effect.as(jsonErrorResponse("Internal Server Error", 500)),
+      );
     }),
   );
 
@@ -315,7 +323,11 @@ export const createInteractionHttpHandler = <E = never, R = never>(
         onSuccess: (interaction) =>
           dispatchToResponse(interaction, router, waitUntil, onBackgroundError),
       }),
-      Effect.catchDefect(() => Effect.succeed(jsonErrorResponse("Internal Server Error", 500))),
+      Effect.catchDefect((defect) =>
+        Effect.logError("Interaction HTTP handler defect", defect).pipe(
+          Effect.as(jsonErrorResponse("Internal Server Error", 500)),
+        ),
+      ),
     );
   };
 };
@@ -323,7 +335,11 @@ export const createInteractionHttpHandler = <E = never, R = never>(
 const exitToResponse = <E>(exit: Exit.Exit<Response, E>): Response =>
   Exit.match(exit, {
     onSuccess: (response) => response,
-    onFailure: () => jsonErrorResponse("Internal Server Error", 500),
+    onFailure: (cause) => {
+      Effect.runSync(Effect.logError("Interaction WebFetch handler failed", cause));
+
+      return jsonErrorResponse("Internal Server Error", 500);
+    },
   });
 
 const adaptRunner =

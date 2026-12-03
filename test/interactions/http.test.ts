@@ -998,4 +998,69 @@ describe("HTTP interactions endpoint adapter", () => {
       data: { content: "dispatch-only" },
     });
   });
+
+  test("preserves strict ExecutionContext receiver for waitUntil and defers followup startup past ACK scheduling", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+    const events: Array<string> = [];
+    let followupStarted = false;
+
+    class StrictExecutionContext implements WebFetchExecutionContext {
+      readonly scheduled: Array<Promise<unknown>> = [];
+      readonly startedAtWaitUntil: Array<boolean> = [];
+
+      waitUntil(promise: Promise<unknown>): void {
+        if (!(this instanceof StrictExecutionContext)) {
+          throw new TypeError("Illegal invocation");
+        }
+
+        this.startedAtWaitUntil.push(followupStarted);
+        this.scheduled.push(promise);
+      }
+    }
+
+    const router = InteractionRouter.make({
+      modals: [
+        Modal.submit("strict-modal", (ctx) =>
+          Effect.succeed(
+            InteractionResponse.deferAnd(
+              Effect.flatMap(GreetingService, (service) =>
+                Effect.sync(() => {
+                  followupStarted = true;
+                  events.push(`${service.prefix}:${ctx.data.customId}`);
+                }),
+              ),
+              { ephemeral: true },
+            ),
+          ),
+        ),
+      ],
+    });
+
+    const handler = createInteractionHttpHandler({ publicKey, router });
+
+    const fetchHandler = toWebFetchHandler(
+      handler,
+      Layer.succeed(GreetingService, { prefix: "Strict" }),
+    );
+
+    const executionCtx = new StrictExecutionContext();
+
+    const response = await fetchHandler(
+      await makeSignedRequest(privateKey, JSON.stringify(modalWire("strict-modal", "hello"))),
+      executionCtx,
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      type: InteractionCallbackType.enums.DeferredChannelMessageWithSource,
+      data: { flags: 1 << 6 },
+    });
+    expect(executionCtx.scheduled).toHaveLength(1);
+    expect(executionCtx.startedAtWaitUntil).toEqual([false]);
+
+    await Promise.all(executionCtx.scheduled);
+
+    expect(followupStarted).toBe(true);
+    expect(events).toEqual(["Strict:strict-modal"]);
+  });
 });
