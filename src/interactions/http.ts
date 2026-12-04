@@ -462,16 +462,14 @@ const fromPerRequest =
   (request, executionCtx) => {
     const runtime = ManagedRuntime.make(layer);
     const scheduled: Array<Promise<unknown>> = [];
+    const maybeExecutionCtx = Option.fromUndefinedOr(executionCtx);
 
-    const trackedCtx = Option.map(
-      Option.fromUndefinedOr(executionCtx),
-      (ctx): WebFetchExecutionContext => ({
-        waitUntil: (promise) => {
-          scheduled.push(promise);
-          ctx.waitUntil(promise);
-        },
-      }),
-    );
+    const trackedCtx = Option.map(maybeExecutionCtx, (ctx): WebFetchExecutionContext => ({
+      waitUntil: (promise) => {
+        scheduled.push(promise);
+        ctx.waitUntil(promise);
+      },
+    }));
 
     return runtime
       .runPromiseExit(Effect.suspend(() => handler(request, Option.getOrUndefined(trackedCtx))))
@@ -481,7 +479,7 @@ const fromPerRequest =
             ? runtime.dispose()
             : Promise.allSettled(scheduled).then(() => runtime.dispose());
 
-        Option.match(Option.fromUndefinedOr(executionCtx), {
+        Option.match(maybeExecutionCtx, {
           onNone: () => {
             void cleanup;
           },
@@ -557,48 +555,53 @@ const buildWorkerHttpOptions = <Env, E, R>(
   options: WorkerHandlerOptions<Env, E, R>,
 ): InteractionHttpHandlerOptions<E, R> => {
   const resolved: Struct.Mutable<InteractionHttpHandlerOptions<E, R>> = { publicKey };
+  const router = Option.fromUndefinedOr(options.router);
+  const waitUntil = Option.fromUndefinedOr(options.waitUntil);
+  const onBackgroundError = Option.fromUndefinedOr(options.onBackgroundError);
 
-  if (options.router !== undefined) {
-    resolved.router = options.router;
+  if (Option.isSome(router)) {
+    resolved.router = router.value;
   }
 
-  if (options.waitUntil !== undefined) {
-    resolved.waitUntil = options.waitUntil;
+  if (Option.isSome(waitUntil)) {
+    resolved.waitUntil = waitUntil.value;
   }
 
-  if (options.onBackgroundError !== undefined) {
-    resolved.onBackgroundError = options.onBackgroundError;
+  if (Option.isSome(onBackgroundError)) {
+    resolved.onBackgroundError = onBackgroundError.value;
   }
 
   return resolved;
 };
 
-const makeWorkerHandlerResolver = <Env, E, R>(
-  options: WorkerHandlerOptions<Env, E, R>,
-): ((env: Env) => InteractionHttpHandler<never, R>) => {
-  let cached:
-    | {
-        readonly publicKey: string;
-        readonly handler: InteractionHttpHandler<never, R>;
-      }
-    | undefined;
+/**
+ * Function resolving a Cloudflare Worker `env` object into an `InteractionHttpHandler`.
+ */
+export type WorkerHandlerResolver<Env, out R = never> = (
+  env: Env,
+) => InteractionHttpHandler<never, R>;
 
-  return (env) => {
-    const publicKey = Predicate.isString(options.publicKey)
-      ? options.publicKey
-      : options.publicKey(env);
+/**
+ * Constructors for `WorkerHandlerResolver`.
+ */
+export const WorkerHandlerResolver = {
+  make: <Env, E = never, R = never>(
+    options: WorkerHandlerOptions<Env, E, R>,
+  ): WorkerHandlerResolver<Env, R> => {
+    if (Predicate.isString(options.publicKey)) {
+      const handler = createInteractionHttpHandler(
+        buildWorkerHttpOptions(options.publicKey, options),
+      );
 
-    if (cached !== undefined && cached.publicKey === publicKey) {
-      return cached.handler;
+      return () => handler;
     }
 
-    const handler = createInteractionHttpHandler(buildWorkerHttpOptions(publicKey, options));
+    const resolvePublicKey = options.publicKey;
 
-    cached = { publicKey, handler };
-
-    return handler;
-  };
-};
+    return (env) =>
+      createInteractionHttpHandler(buildWorkerHttpOptions(resolvePublicKey(env), options));
+  },
+} as const;
 
 function worker<Env, E = never>(
   options: WorkerHandlerOptions<Env, E, never>,
@@ -618,7 +621,7 @@ function worker<Env, R = never, E = never, LE = never>(
       }),
 ): WorkerFetchExport<Env> {
   if (options.layer === undefined) {
-    const resolveHandler = makeWorkerHandlerResolver(options);
+    const resolveHandler = WorkerHandlerResolver.make(options);
 
     return {
       fetch: (request, env, executionCtx) =>
@@ -627,7 +630,7 @@ function worker<Env, R = never, E = never, LE = never>(
   }
 
   const makeLayer = options.layer;
-  const resolveHandler = makeWorkerHandlerResolver(options);
+  const resolveHandler = WorkerHandlerResolver.make(options);
 
   return {
     fetch: (request, env, executionCtx) =>

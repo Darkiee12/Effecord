@@ -11,7 +11,10 @@ import {
   Redacted,
 } from "effect";
 
-import { WebFetchHandler as RootWebFetchHandler } from "#index";
+import {
+  WebFetchHandler as RootWebFetchHandler,
+  WorkerHandlerResolver as RootWorkerHandlerResolver,
+} from "#index";
 import { InteractionResponse } from "#interactions/response";
 import { Autocomplete, Command, Component, InteractionRouter, Modal } from "#interactions/router";
 import {
@@ -20,6 +23,7 @@ import {
   toWebFetchHandler,
   WebFetchHandler,
   type WebFetchExecutionContext,
+  WorkerHandlerResolver,
 } from "#interactions/http";
 import { InteractionCallbackType } from "#model/interaction";
 
@@ -1385,5 +1389,85 @@ describe("HTTP interactions endpoint adapter", () => {
 
     expect(pingRes.status).toBe(200);
     expect(await pingRes.json()).toEqual({ type: 1 });
+  });
+
+  test("WorkerHandlerResolver.make resolves static and dynamic public keys and is re-exported via #index", async () => {
+    const primary = await generateTestKeypair();
+    const rotated = await generateTestKeypair();
+
+    interface TestEnv {
+      readonly PUBLIC_KEY: string;
+    }
+
+    expect(RootWorkerHandlerResolver).toBe(WorkerHandlerResolver);
+
+    const router = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "resolve", description: "Resolve command" },
+          handler: () =>
+            Effect.map(GreetingService, (service) => ({
+              type: InteractionCallbackType.enums.ChannelMessageWithSource,
+              data: { content: `${service.prefix}:resolved` },
+            })),
+        }),
+      ],
+    });
+
+    const staticResolver = WorkerHandlerResolver.make<TestEnv>({
+      publicKey: primary.publicKey,
+    });
+
+    const staticHandler1 = staticResolver({ PUBLIC_KEY: primary.publicKey });
+    const staticHandler2 = staticResolver({ PUBLIC_KEY: rotated.publicKey });
+
+    expect(staticHandler1).toBe(staticHandler2);
+
+    const staticPingRes = await Effect.runPromise(
+      staticHandler1(await makeSignedRequest(primary.privateKey, JSON.stringify(pingWire))),
+    );
+
+    expect(staticPingRes.status).toBe(200);
+    expect(await staticPingRes.json()).toEqual({ type: InteractionCallbackType.enums.Pong });
+
+    const dynamicResolver = WorkerHandlerResolver.make({
+      publicKey: (env: TestEnv) => env.PUBLIC_KEY,
+      router,
+    });
+
+    const primaryHandler = dynamicResolver({ PUBLIC_KEY: primary.publicKey });
+    const rotatedHandler = dynamicResolver({ PUBLIC_KEY: rotated.publicKey });
+
+    const primaryCmdRes = await Effect.runPromise(
+      primaryHandler(
+        await makeSignedRequest(primary.privateKey, JSON.stringify(guildCommandWire("resolve"))),
+      ).pipe(Effect.provideService(GreetingService, { prefix: "Primary" })),
+    );
+
+    expect(primaryCmdRes.status).toBe(200);
+    expect(await primaryCmdRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "Primary:resolved" },
+    });
+
+    const mismatchRes = await Effect.runPromise(
+      rotatedHandler(
+        await makeSignedRequest(primary.privateKey, JSON.stringify(guildCommandWire("resolve"))),
+      ).pipe(Effect.provideService(GreetingService, { prefix: "Mismatch" })),
+    );
+
+    expect(mismatchRes.status).toBe(401);
+
+    const rotatedCmdRes = await Effect.runPromise(
+      rotatedHandler(
+        await makeSignedRequest(rotated.privateKey, JSON.stringify(guildCommandWire("resolve"))),
+      ).pipe(Effect.provideService(GreetingService, { prefix: "Rotated" })),
+    );
+
+    expect(rotatedCmdRes.status).toBe(200);
+    expect(await rotatedCmdRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "Rotated:resolved" },
+    });
   });
 });
