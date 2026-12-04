@@ -11,12 +11,14 @@ import {
   Redacted,
 } from "effect";
 
+import { WebFetchHandler as RootWebFetchHandler } from "#index";
 import { InteractionResponse } from "#interactions/response";
 import { Autocomplete, Command, Component, InteractionRouter, Modal } from "#interactions/router";
 import {
   createInteractionHttpHandler,
   type InteractionDispatcher,
   toWebFetchHandler,
+  WebFetchHandler,
   type WebFetchExecutionContext,
 } from "#interactions/http";
 import { InteractionCallbackType } from "#model/interaction";
@@ -1062,5 +1064,326 @@ describe("HTTP interactions endpoint adapter", () => {
 
     expect(followupStarted).toBe(true);
     expect(events).toEqual(["Strict:strict-modal"]);
+  });
+
+  test("WebFetchHandler.from and WebFetchHandler.make support no-layer, Layer, ManagedRuntime, and Context", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+
+    expect(RootWebFetchHandler).toBe(WebFetchHandler);
+    expect(WebFetchHandler.from).toBe(toWebFetchHandler);
+
+    const pingFetch = WebFetchHandler.make({ publicKey });
+
+    const pingResponse = await pingFetch(
+      await makeSignedRequest(privateKey, JSON.stringify(pingWire)),
+    );
+
+    expect(pingResponse.status).toBe(200);
+    expect(await pingResponse.json()).toEqual({ type: 1 });
+
+    const serviceRouter = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "hello", description: "Hello" },
+          handler: (ctx) =>
+            Effect.map(GreetingService, (service) => ({
+              type: InteractionCallbackType.enums.ChannelMessageWithSource,
+              data: { content: `${service.prefix}:${ctx.user.username}` },
+            })),
+        }),
+      ],
+    });
+
+    const viaFrom = WebFetchHandler.from(
+      createInteractionHttpHandler({ publicKey, router: serviceRouter }),
+      Layer.succeed(GreetingService, { prefix: "FromLayer" }),
+    );
+
+    const fromRes = await viaFrom(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("hello"))),
+    );
+
+    expect(fromRes.status).toBe(200);
+    expect(await fromRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "FromLayer:mason" },
+    });
+
+    const makeWithLayer = WebFetchHandler.make({
+      publicKey,
+      router: serviceRouter,
+      layer: Layer.succeed(GreetingService, { prefix: "MakeLayer" }),
+    });
+
+    const layerRes = await makeWithLayer(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("hello"))),
+    );
+
+    expect(await layerRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "MakeLayer:mason" },
+    });
+
+    const runtime = ManagedRuntime.make(Layer.succeed(GreetingService, { prefix: "MakeRuntime" }));
+
+    const makeWithRuntime = WebFetchHandler.make({
+      publicKey,
+      router: serviceRouter,
+      runtime,
+    });
+
+    const runtimeRes = await makeWithRuntime(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("hello"))),
+    );
+
+    expect(await runtimeRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "MakeRuntime:mason" },
+    });
+
+    await runtime.dispose();
+
+    const makeWithContext = WebFetchHandler.make({
+      publicKey,
+      router: serviceRouter,
+      context: Context.make(GreetingService, { prefix: "MakeContext" }),
+    });
+
+    const contextRes = await makeWithContext(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("hello"))),
+    );
+
+    expect(await contextRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "MakeContext:mason" },
+    });
+  });
+
+  test("WebFetchHandler.fromPerRequest builds fresh scoped runtimes per request and disposes after followups settle", async () => {
+    const { publicKey, privateKey } = await generateTestKeypair();
+    let builds = 0;
+    let disposals = 0;
+    const followupEvents: Array<string> = [];
+
+    let releaseFollowup: (() => void) | undefined;
+
+    const gate = new Promise<void>((resolve) => {
+      releaseFollowup = resolve;
+    });
+
+    class StrictExecutionContext implements WebFetchExecutionContext {
+      readonly scheduled: Array<Promise<unknown>> = [];
+
+      waitUntil(promise: Promise<unknown>): void {
+        if (!(this instanceof StrictExecutionContext)) {
+          throw new TypeError("Illegal invocation");
+        }
+
+        this.scheduled.push(promise);
+      }
+    }
+
+    const scopedLayer = Layer.effect(
+      GreetingService,
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          builds += 1;
+
+          return { prefix: `Req${builds}` };
+        }),
+        () =>
+          Effect.sync(() => {
+            disposals += 1;
+          }),
+      ),
+    );
+
+    const router = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "immediate", description: "Immediate response" },
+          handler: () =>
+            Effect.map(GreetingService, (service) => ({
+              type: InteractionCallbackType.enums.ChannelMessageWithSource,
+              data: { content: service.prefix },
+            })),
+        }),
+      ],
+      modals: [
+        Modal.submit("deferred-scoped", () =>
+          Effect.succeed(
+            InteractionResponse.deferAnd(
+              Effect.gen(function* () {
+                const service = yield* GreetingService;
+                yield* Effect.promise(() => gate);
+                followupEvents.push(service.prefix);
+              }),
+              { ephemeral: true },
+            ),
+          ),
+        ),
+      ],
+    });
+
+    const fetchHandler = WebFetchHandler.fromPerRequest(
+      createInteractionHttpHandler({ publicKey, router }),
+      scopedLayer,
+    );
+
+    const ctx1 = new StrictExecutionContext();
+
+    const res1 = await fetchHandler(
+      await makeSignedRequest(privateKey, JSON.stringify(guildCommandWire("immediate"))),
+      ctx1,
+    );
+
+    expect(res1.status).toBe(200);
+    expect(await res1.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "Req1" },
+    });
+    expect(builds).toBe(1);
+
+    await Promise.all(ctx1.scheduled);
+    expect(disposals).toBe(1);
+
+    const ctx2 = new StrictExecutionContext();
+
+    const res2 = await fetchHandler(
+      await makeSignedRequest(privateKey, JSON.stringify(modalWire("deferred-scoped", "hi"))),
+      ctx2,
+    );
+
+    expect(res2.status).toBe(200);
+    expect(builds).toBe(2);
+    expect(disposals).toBe(1);
+    expect(followupEvents).toEqual([]);
+
+    if (releaseFollowup === undefined) {
+      throw new Error("Expected releaseFollowup");
+    }
+
+    releaseFollowup();
+    await Promise.all(ctx2.scheduled);
+
+    expect(followupEvents).toEqual(["Req2"]);
+    expect(disposals).toBe(2);
+  });
+
+  test("WebFetchHandler.worker adapts Cloudflare Worker { fetch(request, env, ctx) } with dynamic env layers and key rotation", async () => {
+    const primary = await generateTestKeypair();
+    const rotated = await generateTestKeypair();
+
+    interface TestEnv {
+      readonly PUBLIC_KEY: string;
+      readonly PREFIX: string;
+    }
+
+    let builds = 0;
+    let disposals = 0;
+    const events: Array<string> = [];
+
+    class StrictExecutionContext implements WebFetchExecutionContext {
+      readonly scheduled: Array<Promise<unknown>> = [];
+
+      waitUntil(promise: Promise<unknown>): void {
+        if (!(this instanceof StrictExecutionContext)) {
+          throw new TypeError("Illegal invocation");
+        }
+
+        this.scheduled.push(promise);
+      }
+    }
+
+    const router = InteractionRouter.make({
+      commands: [
+        Command.guild({
+          definition: { name: "worker-ping", description: "Worker ping" },
+          handler: () =>
+            Effect.map(GreetingService, (service) => ({
+              type: InteractionCallbackType.enums.ChannelMessageWithSource,
+              data: { content: service.prefix },
+            })),
+        }),
+      ],
+      modals: [
+        Modal.submit("worker-modal", (ctx) =>
+          Effect.succeed(
+            InteractionResponse.deferAnd(
+              Effect.flatMap(GreetingService, (service) =>
+                Effect.sync(() => {
+                  events.push(`${service.prefix}:${ctx.data.customId}`);
+                }),
+              ),
+              { ephemeral: true },
+            ),
+          ),
+        ),
+      ],
+    });
+
+    const workerExport = WebFetchHandler.worker({
+      publicKey: (env: TestEnv) => env.PUBLIC_KEY,
+      router,
+      layer: (env: TestEnv) =>
+        Layer.effect(
+          GreetingService,
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              builds += 1;
+
+              return { prefix: `${env.PREFIX}-${builds}` };
+            }),
+            () =>
+              Effect.sync(() => {
+                disposals += 1;
+              }),
+          ),
+        ),
+    });
+
+    const ctx1 = new StrictExecutionContext();
+
+    const cmdRes = await workerExport.fetch(
+      await makeSignedRequest(primary.privateKey, JSON.stringify(guildCommandWire("worker-ping"))),
+      { PUBLIC_KEY: primary.publicKey, PREFIX: "Primary" },
+      ctx1,
+    );
+
+    expect(cmdRes.status).toBe(200);
+    expect(await cmdRes.json()).toEqual({
+      type: InteractionCallbackType.enums.ChannelMessageWithSource,
+      data: { content: "Primary-1" },
+    });
+
+    await Promise.all(ctx1.scheduled);
+    expect(disposals).toBe(1);
+
+    const ctx2 = new StrictExecutionContext();
+
+    const modalRes = await workerExport.fetch(
+      await makeSignedRequest(rotated.privateKey, JSON.stringify(modalWire("worker-modal", "ok"))),
+      { PUBLIC_KEY: rotated.publicKey, PREFIX: "Rotated" },
+      ctx2,
+    );
+
+    expect(modalRes.status).toBe(200);
+
+    await Promise.all(ctx2.scheduled);
+    expect(events).toEqual(["Rotated-2:worker-modal"]);
+    expect(builds).toBe(2);
+    expect(disposals).toBe(2);
+
+    const staticWorker = WebFetchHandler.worker<TestEnv>({
+      publicKey: primary.publicKey,
+    });
+
+    const pingRes = await staticWorker.fetch(
+      await makeSignedRequest(primary.privateKey, JSON.stringify(pingWire)),
+      { PUBLIC_KEY: primary.publicKey, PREFIX: "Unused" },
+    );
+
+    expect(pingRes.status).toBe(200);
+    expect(await pingRes.json()).toEqual({ type: 1 });
   });
 });

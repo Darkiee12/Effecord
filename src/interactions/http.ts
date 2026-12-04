@@ -1,4 +1,16 @@
-import { Context, Data, Effect, Exit, Layer, ManagedRuntime, Match, Option, Schema } from "effect";
+import {
+  Context,
+  Data,
+  Effect,
+  Exit,
+  Layer,
+  ManagedRuntime,
+  Match,
+  Option,
+  Predicate,
+  Schema,
+  type Struct,
+} from "effect";
 
 import { type Interaction, InteractionCallbackType, InteractionType } from "#model/interaction";
 import { CreateInteractionResponseBody } from "#rest";
@@ -59,6 +71,30 @@ export type InteractionHttpHandler<out E = never, out R = never> = (
   request: Request,
   executionCtx?: WebFetchExecutionContext,
 ) => Effect.Effect<Response, E, R>;
+
+/**
+ * Configuration options for `WebFetchHandler.worker`.
+ */
+export interface WorkerHandlerOptions<Env, out E = never, out R = never> {
+  readonly publicKey: string | ((env: Env) => string);
+  readonly router?: InteractionDispatcher<E, R>;
+  readonly waitUntil?: (promise: Promise<unknown>) => void;
+  readonly onBackgroundError?: (
+    cause: unknown,
+    interaction: Interaction,
+  ) => Effect.Effect<void, never, R>;
+}
+
+/**
+ * Standard Cloudflare Workers ES Module export `{ fetch(request, env, ctx) }`.
+ */
+export interface WorkerFetchExport<Env> {
+  readonly fetch: (
+    request: Request,
+    env: Env,
+    executionCtx?: WebFetchExecutionContext,
+  ) => Promise<Response>;
+}
 
 /**
  * Standard Web Fetch entrypoint signature compatible with `Bun.serve` and Cloudflare Workers.
@@ -417,3 +453,194 @@ export function toWebFetchHandler<R, E = never, LE = never>(
 
   return () => Promise.resolve(jsonErrorResponse("Internal Server Error", 500));
 }
+
+const fromPerRequest =
+  <R, E = never, LE = never>(
+    handler: InteractionHttpHandler<E, R>,
+    layer: Layer.Layer<R, LE, never>,
+  ): WebFetchHandler =>
+  (request, executionCtx) => {
+    const runtime = ManagedRuntime.make(layer);
+    const scheduled: Array<Promise<unknown>> = [];
+
+    const trackedCtx = Option.map(
+      Option.fromUndefinedOr(executionCtx),
+      (ctx): WebFetchExecutionContext => ({
+        waitUntil: (promise) => {
+          scheduled.push(promise);
+          ctx.waitUntil(promise);
+        },
+      }),
+    );
+
+    return runtime
+      .runPromiseExit(Effect.suspend(() => handler(request, Option.getOrUndefined(trackedCtx))))
+      .then((exit) => {
+        const cleanup =
+          scheduled.length === 0
+            ? runtime.dispose()
+            : Promise.allSettled(scheduled).then(() => runtime.dispose());
+
+        Option.match(Option.fromUndefinedOr(executionCtx), {
+          onNone: () => {
+            void cleanup;
+          },
+          onSome: (ctx) => {
+            ctx.waitUntil(cleanup);
+          },
+        });
+
+        return exitToResponse(exit);
+      });
+  };
+
+function make<E = never>(options: InteractionHttpHandlerOptions<E, never>): WebFetchHandler;
+
+function make<R, E = never, LE = never>(
+  options: InteractionHttpHandlerOptions<E, R> & {
+    readonly layer: Layer.Layer<R, LE, never>;
+  },
+): WebFetchHandler;
+
+function make<R, E = never, LE = never>(
+  options: InteractionHttpHandlerOptions<E, R> & {
+    readonly runtime: ManagedRuntime.ManagedRuntime<R, LE>;
+  },
+): WebFetchHandler;
+
+function make<R, E = never>(
+  options: InteractionHttpHandlerOptions<E, R> & {
+    readonly context: Context.Context<R>;
+  },
+): WebFetchHandler;
+
+function make<R = never, E = never, LE = never>(
+  options:
+    | (InteractionHttpHandlerOptions<E, never> & {
+        readonly layer?: never;
+        readonly runtime?: never;
+        readonly context?: never;
+      })
+    | (InteractionHttpHandlerOptions<E, R> & {
+        readonly layer: Layer.Layer<R, LE, never>;
+        readonly runtime?: never;
+        readonly context?: never;
+      })
+    | (InteractionHttpHandlerOptions<E, R> & {
+        readonly runtime: ManagedRuntime.ManagedRuntime<R, LE>;
+        readonly layer?: never;
+        readonly context?: never;
+      })
+    | (InteractionHttpHandlerOptions<E, R> & {
+        readonly context: Context.Context<R>;
+        readonly layer?: never;
+        readonly runtime?: never;
+      }),
+): WebFetchHandler {
+  if (options.runtime !== undefined) {
+    return toWebFetchHandler(createInteractionHttpHandler(options), options.runtime);
+  }
+
+  if (options.layer !== undefined) {
+    return toWebFetchHandler(createInteractionHttpHandler(options), options.layer);
+  }
+
+  if (options.context !== undefined) {
+    return toWebFetchHandler(createInteractionHttpHandler(options), options.context);
+  }
+
+  return toWebFetchHandler(createInteractionHttpHandler(options));
+}
+
+const buildWorkerHttpOptions = <Env, E, R>(
+  publicKey: string,
+  options: WorkerHandlerOptions<Env, E, R>,
+): InteractionHttpHandlerOptions<E, R> => {
+  const resolved: Struct.Mutable<InteractionHttpHandlerOptions<E, R>> = { publicKey };
+
+  if (options.router !== undefined) {
+    resolved.router = options.router;
+  }
+
+  if (options.waitUntil !== undefined) {
+    resolved.waitUntil = options.waitUntil;
+  }
+
+  if (options.onBackgroundError !== undefined) {
+    resolved.onBackgroundError = options.onBackgroundError;
+  }
+
+  return resolved;
+};
+
+const makeWorkerHandlerResolver = <Env, E, R>(
+  options: WorkerHandlerOptions<Env, E, R>,
+): ((env: Env) => InteractionHttpHandler<never, R>) => {
+  let cached:
+    | {
+        readonly publicKey: string;
+        readonly handler: InteractionHttpHandler<never, R>;
+      }
+    | undefined;
+
+  return (env) => {
+    const publicKey = Predicate.isString(options.publicKey)
+      ? options.publicKey
+      : options.publicKey(env);
+
+    if (cached !== undefined && cached.publicKey === publicKey) {
+      return cached.handler;
+    }
+
+    const handler = createInteractionHttpHandler(buildWorkerHttpOptions(publicKey, options));
+
+    cached = { publicKey, handler };
+
+    return handler;
+  };
+};
+
+function worker<Env, E = never>(
+  options: WorkerHandlerOptions<Env, E, never>,
+): WorkerFetchExport<Env>;
+
+function worker<Env, R, E = never, LE = never>(
+  options: WorkerHandlerOptions<Env, E, R> & {
+    readonly layer: (env: Env) => Layer.Layer<R, LE, never>;
+  },
+): WorkerFetchExport<Env>;
+
+function worker<Env, R = never, E = never, LE = never>(
+  options:
+    | (WorkerHandlerOptions<Env, E, never> & { readonly layer?: never })
+    | (WorkerHandlerOptions<Env, E, R> & {
+        readonly layer: (env: Env) => Layer.Layer<R, LE, never>;
+      }),
+): WorkerFetchExport<Env> {
+  if (options.layer === undefined) {
+    const resolveHandler = makeWorkerHandlerResolver(options);
+
+    return {
+      fetch: (request, env, executionCtx) =>
+        toWebFetchHandler(resolveHandler(env))(request, executionCtx),
+    };
+  }
+
+  const makeLayer = options.layer;
+  const resolveHandler = makeWorkerHandlerResolver(options);
+
+  return {
+    fetch: (request, env, executionCtx) =>
+      fromPerRequest(resolveHandler(env), makeLayer(env))(request, executionCtx),
+  };
+}
+
+/**
+ * Companion constructors for building Web Fetch and Cloudflare Worker Discord interaction handlers.
+ */
+export const WebFetchHandler = {
+  from: toWebFetchHandler,
+  fromPerRequest,
+  make,
+  worker,
+} as const;
